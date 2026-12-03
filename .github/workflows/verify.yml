@@ -1,0 +1,84 @@
+name: Lightweight Android verification
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact approved source commit (40 lowercase hex characters)
+        required: true
+        type: string
+      approved_plan:
+        description: Leave empty to inspect the task plan; enter its SHA-256 to execute
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: managed-shopping-cart-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      APPROVED_PLAN: ${{ inputs.approved_plan }}
+    steps:
+      - name: Validate inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ -z "$APPROVED_PLAN" || "$APPROVED_PLAN" =~ ^[0-9a-f]{64}$ ]]
+      - name: Checkout exact source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Verify identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+      - name: Set up JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up pinned Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/gradle-8.11.1-bin.zip"
+          curl --fail --silent --show-error --location --proto '=https' --retry 2 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $zip" | sha256sum --check
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+      - name: Inspect and optionally run exact task plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--no-daemon --console=plain "-PsourceRevision=$SOURCE_SHA" :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug)
+          gradle "${args[@]}" --dry-run | tee "$RUNNER_TEMP/plan.log"
+          sed -nE 's/^(:[^ ]+) SKIPPED$/\1/p' "$RUNNER_TEMP/plan.log" > "$RUNNER_TEMP/tasks.txt"
+          test -s "$RUNNER_TEMP/tasks.txt"
+          for task in compileDebugKotlin testDebugUnitTest lintDebug; do
+            grep -Fxq ":app:$task" "$RUNNER_TEMP/tasks.txt"
+          done
+          if grep -Ei '(^|:)(assemble|bundle[^A-Z]*Release|packageDebug$|packageRelease$|sign|validateSigning|install|uninstall|connected|managedDevice|publish|upload|deploy|.*AndroidTest)' "$RUNNER_TEMP/tasks.txt"; then
+            echo "Unauthorized task in plan"; exit 1
+          fi
+          digest="$( { printf '%s\n' "$SOURCE_SHA" "${args[@]}" 'Gradle 8.11.1 / JDK17 / SDK35 / ubuntu-24.04'; cat "$RUNNER_TEMP/tasks.txt"; } | sha256sum | cut -d' ' -f1)"
+          echo "Exact task plan SHA-256: $digest"
+          printf 'Source: %s\n\nPlan SHA-256: %s\n' "$SOURCE_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -z "$APPROVED_PLAN" ]]; then
+            echo 'Plan only. No executable verification performed.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$digest" = "$APPROVED_PLAN"
+          gradle "${args[@]}"
+          if find app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -print -quit | grep -q .; then
+            echo "Unexpected application package"; exit 1
+          fi
+          echo 'Exact-source compile, JVM tests and lint passed.' >> "$GITHUB_STEP_SUMMARY"
