@@ -15,9 +15,6 @@ on:
         type: string
 permissions:
   contents: read
-concurrency:
-  group: managed-shopping-cart-verification
-  cancel-in-progress: false
 jobs:
   authorize:
     if: >-
@@ -50,6 +47,9 @@ jobs:
           python3 -B scripts/ci/verification_request.py
   verify:
     needs: authorize
+    concurrency:
+      group: msc-v1-${{ needs.authorize.outputs.source }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -67,7 +67,7 @@ jobs:
       - name: Checkout exact source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.source_sha }}
+          ref: ${{ needs.authorize.outputs.source }}
           persist-credentials: false
       - name: Verify identity
         shell: bash
