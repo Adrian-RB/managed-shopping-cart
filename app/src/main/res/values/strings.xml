@@ -45,4 +45,22 @@
     <string name="filter_all">All</string>
     <string name="copy_selected">Copy selected reports</string>
     <string name="diagnostic_count">Matching reports: %1$d</string>
+    <string name="filter_groceries">Filter groceries</string>
+    <string name="filter_active">Filter groceries (active)</string>
+    <string name="filter_category_label">Product category</string>
+    <string name="frequency_label">Purchase frequency</string>
+    <string name="all_categories">All categories</string>
+    <string name="all_frequencies">All frequencies</string>
+    <string name="unassigned">Unassigned</string>
+    <string name="search_products">Search product names</string>
+    <string name="requested_only">Show requested items only</string>
+    <string name="sort_products">Sort by</string>
+    <string name="sort_sheet">Spreadsheet order</string>
+    <string name="sort_name">Product name</string>
+    <string name="sort_frequency">Purchase frequency</string>
+    <string name="apply_filters">Apply</string>
+    <string name="request_summary">Requested: %1$d</string>
+    <string name="request_summary_unknown">Requested: unknown</string>
+    <string name="sync_never">Never</string>
+    <string name="shopping_summary">%1$s\nLast synced: %2$s</string>
 </resources>

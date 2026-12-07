@@ -52,7 +52,7 @@ internal class CatalogAdapter(private val activity: Activity, private val images
         images.bind(row.getChildAt(0) as ImageView,item.image,online)
         (row.getChildAt(1) as TextView).text = item.name
         val detail = row.getChildAt(2) as TextView
-        detail.text = listOf(item.category,item.delivery).filter { it.isNotBlank() }.joinToString(" • ")
+        detail.text = listOf(item.category,item.delivery,item.frequency).filter { it.isNotBlank() }.joinToString(" • ")
         detail.visibility = if (detail.text.isEmpty()) View.GONE else View.VISIBLE
         (row.getChildAt(3) as TextView).text = activity.getString(R.string.catalog_quantity,item.quantity)
         val add = row.getChildAt(4) as Button

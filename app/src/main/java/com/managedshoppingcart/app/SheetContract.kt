@@ -8,7 +8,8 @@ internal object SheetContract {
     fun selectedId(raw: String?): String? = raw?.trim()?.takeIf(idPattern::matches)
 
     val catalogHeaders = listOf("Product Name", "Product Category", "Quantity", "Product URL", "Image URL", "Delivery")
-    fun modernHeaders(headers: List<String>): Boolean = headers == catalogHeaders
+    val frequencyHeaders = catalogHeaders + "Purchase Frequency"
+    fun modernHeaders(headers: List<String>): Boolean = headers == catalogHeaders || headers == frequencyHeaders
     fun validHeaders(headers: List<String>): Boolean =
         modernHeaders(headers) ||
             (headers.take(3) == listOf("Product name", "Walmart URL", "Quantity") &&

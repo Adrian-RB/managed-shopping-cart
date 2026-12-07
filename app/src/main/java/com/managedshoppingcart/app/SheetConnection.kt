@@ -22,10 +22,10 @@ internal object SheetConnection {
             metadata.optJSONObject("capabilities")?.optBoolean("canEdit", false) != true) {
             throw InvalidSheetException()
         }
-        val range = Uri.encode("'Catalog'!A:F")
+        val range = Uri.encode("'Catalog'!A:G")
         val values = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range?valueRenderOption=FORMULA", 2 * 1024 * 1024)
         val header = values.optJSONArray("values")?.optJSONArray(0) ?: throw InvalidSheetException()
-        if (header.length() !in 3..6) throw InvalidSheetException()
+        if (header.length() !in 3..7) throw InvalidSheetException()
         val headers = (0 until header.length()).map { header.optString(it, "") }
         if (!SheetContract.validHeaders(headers)) throw InvalidSheetException()
         val data = values.optJSONArray("values") ?: throw InvalidSheetException()

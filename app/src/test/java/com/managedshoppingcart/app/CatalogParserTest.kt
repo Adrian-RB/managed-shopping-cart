@@ -68,6 +68,19 @@ class CatalogParserTest {
         assertEquals(3,result.rejected)
         assertEquals(listOf("D"),result.products.map { it.name })
     }
+    @Test fun frequencyColumnOptionalAndIdentityPreserved() {
+        val rows = listOf(
+            listOf("A","Bakery",2,"https://walmart.com/ip/1","","Shipping"," Frequently "),
+            listOf("B","Dairy",0,"https://walmart.com/ip/2","","Store Delivery"),
+            listOf("C","Dairy",3,"https://walmart.com/ip/3","","Shipping","unexpected"))
+        val modern = CatalogParser.parse(listOf(SheetContract.frequencyHeaders) + rows)
+        assertEquals(listOf("Frequently","",""), modern.products.map { it.frequency })
+        assertEquals(listOf(2,3,4), modern.products.map { it.row })
+        assertEquals(0,modern.rejected)
+        assertTrue(CatalogParser.parse(listOf(SheetContract.frequencyHeaders)).products.isEmpty())
+        val old = CatalogParser.parse(listOf(SheetContract.catalogHeaders) + rows.map { it.take(6) })
+        assertEquals(listOf("","",""),old.products.map { it.frequency })
+    }
     @Test(expected=IllegalArgumentException::class) fun invalidHeaders() {
         CatalogParser.parse(listOf(listOf("Wrong","Walmart URL","Quantity")))
     }

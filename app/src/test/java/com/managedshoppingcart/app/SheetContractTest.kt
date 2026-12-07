@@ -13,6 +13,9 @@ class SheetContractTest {
     @Test fun requiredAndOptionalHeaders() {
         val required = listOf("Product name", "Walmart URL", "Quantity")
         assertTrue(SheetContract.validHeaders(SheetContract.catalogHeaders))
+        assertTrue(SheetContract.validHeaders(SheetContract.frequencyHeaders))
+        assertFalse(SheetContract.validHeaders(SheetContract.catalogHeaders + "Wrong"))
+        assertFalse(SheetContract.validHeaders(SheetContract.frequencyHeaders + "Extra"))
         assertFalse(SheetContract.validHeaders(SheetContract.catalogHeaders.reversed()))
         assertTrue(SheetContract.validHeaders(required))
         assertTrue(SheetContract.validHeaders(required + "Image URL"))

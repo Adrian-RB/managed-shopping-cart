@@ -3,7 +3,7 @@ package com.managedshoppingcart.app
 import java.net.URI
 import java.math.BigDecimal
 
-internal data class ProductRow(val row: Int, val name: String, val key: String, val quantity: Int, val image: String?, val category: String = "", val delivery: String = "")
+internal data class ProductRow(val row: Int, val name: String, val key: String, val quantity: Int, val image: String?, val category: String = "", val delivery: String = "", val frequency: String = "")
 internal data class CatalogSnapshot(val products: List<ProductRow>, val rejected: Int, val rejectedImages: Int)
 
 internal object CatalogParser {
@@ -78,7 +78,8 @@ internal object CatalogParser {
                 if (rawImage != null && rawImage != "" && image == null) rejectedImages++
                 val category = if (modern) (cells.getOrNull(1) as? String).orEmpty().trim().take(128) else ""
                 val delivery = if (modern) (cells.getOrNull(5) as? String).orEmpty().trim().take(128) else ""
-                candidates.add(ProductRow(index + 2, name, key, qty, image, category, delivery))
+                val frequency = if (modern) PurchaseFrequency.normalize(cells.getOrNull(6) as? String) else ""
+                candidates.add(ProductRow(index + 2, name, key, qty, image, category, delivery, frequency))
             }
         }
         val unique = candidates.filter { counts[it.key] == 1 }
