@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: 'APPLICATION source SHA (not workflow SHA): a21acb91e39ef2eccdd649159ae00040a719a052'
+        description: 'APPLICATION source SHA (not workflow SHA): 1378f36a37997ab6c4b9bfeaaa85b9e7ecbf0652'
         required: true
         type: string
       approved_plan:
@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   authorize:
-    if: github.ref == 'refs/heads/chat/v01b-dev-build' && github.actor_id == '103681480' && github.run_attempt == '1'
+    if: github.ref == 'refs/heads/chat/v03-dev-build' && github.actor_id == '103681480' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -36,8 +36,8 @@ jobs:
           import json, os, re, urllib.request
           e = os.environ
           repo = "Adrian-RB/managed-shopping-cart"
-          source = "a21acb91e39ef2eccdd649159ae00040a719a052"
-          branch = "chat/v01b-dev-build"
+          source = "1378f36a37997ab6c4b9bfeaaa85b9e7ecbf0652"
+          branch = "chat/v03-dev-build"
           main = "0add2210418489d559ee2d410ef6fa33e770345b"
           trust = e["GITHUB_WORKFLOW_SHA"]
           def get(path):
@@ -51,21 +51,21 @@ jobs:
           assert e["SOURCE"] == source and re.fullmatch(r"[1-9][0-9]{0,19}",e["APPROVAL"])
           assert get("/git/ref/heads/"+branch)["object"]["sha"] == trust
           assert get("/git/ref/heads/main")["object"]["sha"] == main
-          assert get("/git/ref/heads/chat/v01b-catalog-schema")["object"]["sha"] == source
+          assert get("/git/ref/heads/chat/v03-catalog-navigation")["object"]["sha"] == source
           c = get("/issues/comments/"+e["APPROVAL"])
           assert str(c["id"]) == e["APPROVAL"] and c["user"]["id"] == 103681480
           assert c["author_association"] == "OWNER" and c["created_at"] == c["updated_at"]
           assert (c.get("performed_via_github_app") or {}).get("id") in (None,1144995)
           assert c["issue_url"] == "https://api.github.com/repos/"+repo+"/issues/1"
           lines = c["body"].splitlines()
-          assert lines[0] == "MSC_APPROVED_BUILD "+source+" "+trust+" 47771477504"
+          assert lines[0] == "MSC_APPROVED_BUILD "+source+" "+trust+" 47875331692"
           assert len(lines) == 2 and lines[1].startswith("Owner authorization: ")
-          v = get("/actions/runs/47771477504")
+          v = get("/actions/runs/47875331692")
           assert v["conclusion"] == "success" and v["status"] == "completed" and v["head_sha"] == main
-          assert v["display_title"] == "MSC verification request 7474936117"
-          prior = get("/issues/comments/7474936117")
+          assert v["display_title"] == "MSC verification request 7489870908"
+          prior = get("/issues/comments/7489870908")
           assert prior["body"].startswith("MSC_VERIFY_V1 execute "+source+" ")
-          runs = get("/actions/workflows/verify.yml/runs?branch=chat%2Fv01b-dev-build&event=workflow_dispatch&per_page=100")
+          runs = get("/actions/workflows/verify.yml/runs?branch=chat%2Fv03-dev-build&event=workflow_dispatch&per_page=100")
           assert runs["total_count"] <= 100
           assert not any(x["head_sha"] == trust and x["id"] < int(e["GITHUB_RUN_ID"]) for x in runs["workflow_runs"])
           with open(e["GITHUB_OUTPUT"],"a") as out: out.write("source="+source+"\n")
@@ -86,7 +86,7 @@ jobs:
       - name: Verify exact clean source
         run: |
           set -euo pipefail
-          test "$SOURCE_SHA" = "a21acb91e39ef2eccdd649159ae00040a719a052"
+          test "$SOURCE_SHA" = "1378f36a37997ab6c4b9bfeaaa85b9e7ecbf0652"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git status --porcelain)"
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
@@ -162,7 +162,7 @@ jobs:
           grep -Fxi 'Signer #1 certificate SHA-1 digest: 4d0fcf4ddecd676bd3899149b1bee477f8e15327' dist/CERTIFICATE.txt
           test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' dist/CERTIFICATE.txt)" = 1
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > dist/APK-METADATA.txt
-          grep -F "package: name='com.managedshoppingcart.app.dev' versionCode='2' versionName='0.0.2-dev'" dist/APK-METADATA.txt
+          grep -F "package: name='com.managedshoppingcart.app.dev' versionCode='3' versionName='0.0.3-dev'" dist/APK-METADATA.txt
           grep -Fx "sdkVersion:'26'" dist/APK-METADATA.txt
           grep -Fx "targetSdkVersion:'35'" dist/APK-METADATA.txt
           grep -Fx "application-label:'My Groceries'" dist/APK-METADATA.txt
@@ -180,18 +180,21 @@ jobs:
       - name: Upload owner-authorized DEV artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: managed-shopping-cart-dev-0.0.2
+          name: managed-shopping-cart-dev-0.0.3
           path: dist/
           if-no-files-found: error
           retention-days: 14
   emulator:
     needs: [authorize, build]
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: managed-shopping-cart-dev-0.0.2
+          name: managed-shopping-cart-dev-0.0.3
           path: dist
       - name: Confirm exact tested bytes
         env:
@@ -200,6 +203,26 @@ jobs:
           set -euo pipefail
           test "$(cat dist/SOURCE-COMMIT.txt)" = "$SOURCE_SHA"
           (cd dist && sha256sum -c SHA256SUMS.txt)
+      - name: Retrieve and verify exact v0.0.2 upgrade baseline
+        env:
+          TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/msc-v2.zip"
+          curl --fail --silent --show-error --location --proto '=https' \
+            --header "Authorization: Bearer $TOKEN" --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/Adrian-RB/managed-shopping-cart/actions/artifacts/16039490356/zip" -o "$archive"
+          echo "dd284498606004e2b02e852a38adc33d1798cac5dd8bcb45cf60f9d0ed8fab8a  $archive" | sha256sum -c
+          mkdir -p prior
+          unzip -q "$archive" -d prior
+          test "$(cat prior/SOURCE-COMMIT.txt)" = "a21acb91e39ef2eccdd649159ae00040a719a052"
+          (cd prior && sha256sum -c SHA256SUMS.txt)
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs prior/managed-shopping-cart-dev.apk > "$RUNNER_TEMP/prior-cert.txt"
+          grep -Fxi 'Signer #1 certificate SHA-256 digest: 42fe1f91c1910dfc0973c71f1b22cfcf20c0bf67d122490ae4aef14f2bcd9555' "$RUNNER_TEMP/prior-cert.txt"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/prior-cert.txt")" = 1
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging prior/managed-shopping-cart-dev.apk > "$RUNNER_TEMP/prior-metadata.txt"
+          grep -F "package: name='com.managedshoppingcart.app.dev' versionCode='2' versionName='0.0.2-dev'" "$RUNNER_TEMP/prior-metadata.txt"
       - name: Enable KVM on disposable hosted runner
         run: |
           set -euo pipefail
@@ -226,9 +249,93 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           package=com.managedshoppingcart.app.dev
-          adb install dist/managed-shopping-cart-dev.apk
+          # Fresh disposable emulator only. Exact old APK, then real in-place update.
+          adb install prior/managed-shopping-cart-dev.apk
           adb shell pm path "$package"
+          adb shell dumpsys package "$package" > "$RUNNER_TEMP/old-package.txt"
+          grep -F 'versionCode=2 ' "$RUNNER_TEMP/old-package.txt"
           adb shell am start -W -n "$package/com.managedshoppingcart.app.MainActivity"
+          # Wait for the existing app's real startup diagnostic record.
+          prior_record=""
+          for i in 1 2 3 4 5; do
+            prior_record="$(adb shell "run-as $package ls no_backup/diagnostics" 2>/dev/null | tr -d '\r' | grep -m1 -E '^[0-9a-f-]{36}\.txt
+          dump() {
+            for i in 1 2 3 4 5; do
+              if adb shell uiautomator dump /sdcard/msc-smoke.xml >/dev/null 2>&1 &&
+                 adb pull /sdcard/msc-smoke.xml "$RUNNER_TEMP/msc-ui.xml" >/dev/null 2>&1 &&
+                 grep -q '<hierarchy' "$RUNNER_TEMP/msc-ui.xml"; then return 0; fi
+              sleep 2
+            done
+            return 1
+          }
+          tap_label() {
+            read -r x y < <(python3 - "$RUNNER_TEMP/msc-ui.xml" "$1" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          for n in ET.parse(sys.argv[1]).iter("node"):
+              if n.get("text","").casefold() == sys.argv[2].casefold():
+                  x1,y1,x2,y2=map(int,re.findall(r"\d+",n.get("bounds","")))
+                  print((x1+x2)//2,(y1+y2)//2)
+                  break
+          else:
+              raise SystemExit("Required synthetic UI control missing: "+sys.argv[2])
+          PY
+          )
+            adb shell input tap "$x" "$y"
+          }
+          dump
+          grep -Fqi 'My Groceries' "$RUNNER_TEMP/msc-ui.xml"
+          tap_label 'Connect grocery spreadsheet'
+          dump
+          tap_label 'Error History & Diagnostics'
+          dump
+          grep -Fqi 'Filter diagnostics' "$RUNNER_TEMP/msc-ui.xml"
+          grep -Fqi 'Copy selected reports' "$RUNNER_TEMP/msc-ui.xml"
+          adb shell am force-stop "$package"
+          adb shell am start -W -n "$package/com.managedshoppingcart.app.MainActivity"
+          dump
+          grep -Fqi 'My Groceries' "$RUNNER_TEMP/msc-ui.xml"
+          echo 'Installed DEV APK: launch, caregiver diagnostics access, and restart smoke PASS.'
+          SCRIPT
+      - name: API 35 exact signed upgrade and caregiver diagnostics smoke
+        uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
+        with:
+          api-level: 35
+          target: google_apis_playstore
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 2048M
+          disk-size: 4G
+          emulator-boot-timeout: 600
+          disable-linux-hw-accel: auto
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader -noaudio -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none
+          script: bash "$RUNNER_TEMP/msc-smoke.sh"
+    # No real account, spreadsheet, reset, or network fault injection.
+ || true)"
+            [[ -n "$prior_record" ]] && break
+            sleep 2
+          done
+          [[ "$prior_record" =~ ^[0-9a-f-]{36}\.txt$ ]]
+          adb exec-out run-as "$package" cat "no_backup/diagnostics/$prior_record" > "$RUNNER_TEMP/prior-record.txt"
+          grep -F 'a21acb91e39ef2eccdd649159ae00040a719a052' "$RUNNER_TEMP/prior-record.txt"
+          adb shell am force-stop "$package"
+          # Synthetic private preference file; no account/file ID.
+          adb shell "run-as $package mkdir -p shared_prefs"
+          printf '%s\n' '<map><string name="upgrade_probe">v2-preserved</string></map>' > "$RUNNER_TEMP/upgrade-pref.xml"
+          adb shell "run-as $package sh -c 'cat > shared_prefs/upgrade_probe.xml'" < "$RUNNER_TEMP/upgrade-pref.xml"
+          adb exec-out run-as "$package" cat shared_prefs/upgrade_probe.xml > "$RUNNER_TEMP/before-pref.xml"
+          cmp "$RUNNER_TEMP/upgrade-pref.xml" "$RUNNER_TEMP/before-pref.xml"
+          adb install -r dist/managed-shopping-cart-dev.apk
+          adb shell dumpsys package "$package" > "$RUNNER_TEMP/new-package.txt"
+          grep -F 'versionCode=3 ' "$RUNNER_TEMP/new-package.txt"
+          grep -F 'versionName=0.0.3-dev' "$RUNNER_TEMP/new-package.txt"
+          adb shell am start -W -n "$package/com.managedshoppingcart.app.MainActivity"
+          adb exec-out run-as "$package" cat shared_prefs/upgrade_probe.xml > "$RUNNER_TEMP/after-pref.xml"
+          cmp "$RUNNER_TEMP/before-pref.xml" "$RUNNER_TEMP/after-pref.xml"
+          adb exec-out run-as "$package" cat "no_backup/diagnostics/$prior_record" > "$RUNNER_TEMP/after-record.txt"
+          cmp "$RUNNER_TEMP/prior-record.txt" "$RUNNER_TEMP/after-record.txt"
+          echo 'Exact v0.0.2 to v0.0.3 in-place upgrade, synthetic private preference and actual diagnostic retention PASS.'
           dump() {
             for i in 1 2 3 4 5; do
               if adb shell uiautomator dump /sdcard/msc-smoke.xml >/dev/null 2>&1 &&
