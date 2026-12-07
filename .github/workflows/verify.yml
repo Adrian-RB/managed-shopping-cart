@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: 'APPLICATION source SHA (not workflow SHA): 1378f36a37997ab6c4b9bfeaaa85b9e7ecbf0652'
+        description: 'APPLICATION source SHA (not workflow SHA): ae2badcee7a8fb941230209894079451563d1e0c'
         required: true
         type: string
       approved_plan:
@@ -36,7 +36,7 @@ jobs:
           import json, os, re, urllib.request
           e = os.environ
           repo = "Adrian-RB/managed-shopping-cart"
-          source = "1378f36a37997ab6c4b9bfeaaa85b9e7ecbf0652"
+          source = "ae2badcee7a8fb941230209894079451563d1e0c"
           branch = "chat/v03-dev-build"
           main = "0add2210418489d559ee2d410ef6fa33e770345b"
           trust = e["GITHUB_WORKFLOW_SHA"]
@@ -58,12 +58,12 @@ jobs:
           assert (c.get("performed_via_github_app") or {}).get("id") in (None,1144995)
           assert c["issue_url"] == "https://api.github.com/repos/"+repo+"/issues/1"
           lines = c["body"].splitlines()
-          assert lines[0] == "MSC_APPROVED_BUILD "+source+" "+trust+" 47875331692"
+          assert lines[0] == "MSC_APPROVED_BUILD "+source+" "+trust+" 47876316263"
           assert len(lines) == 2 and lines[1].startswith("Owner authorization: ")
-          v = get("/actions/runs/47875331692")
+          v = get("/actions/runs/47876316263")
           assert v["conclusion"] == "success" and v["status"] == "completed" and v["head_sha"] == main
-          assert v["display_title"] == "MSC verification request 7489870908"
-          prior = get("/issues/comments/7489870908")
+          assert v["display_title"] == "MSC verification request 7490007233"
+          prior = get("/issues/comments/7490007233")
           assert prior["body"].startswith("MSC_VERIFY_V1 execute "+source+" ")
           runs = get("/actions/workflows/verify.yml/runs?branch=chat%2Fv03-dev-build&event=workflow_dispatch&per_page=100")
           assert runs["total_count"] <= 100
@@ -86,7 +86,7 @@ jobs:
       - name: Verify exact clean source
         run: |
           set -euo pipefail
-          test "$SOURCE_SHA" = "1378f36a37997ab6c4b9bfeaaa85b9e7ecbf0652"
+          test "$SOURCE_SHA" = "ae2badcee7a8fb941230209894079451563d1e0c"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git status --porcelain)"
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
