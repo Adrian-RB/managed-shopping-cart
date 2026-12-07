@@ -11,6 +11,7 @@ import android.widget.ImageView
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetAddress
+import java.lang.ref.WeakReference
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.Executors
@@ -26,9 +27,10 @@ internal class CatalogImages(context: Context) {
     }
     private val failed = mutableSetOf<String>()
     private var closed = false
-    private var generation = 0
+    @Volatile private var generation = 0
+    private val pending = mutableMapOf<String, MutableList<Pair<WeakReference<ImageView>, Any>>>()
 
-    fun refresh() { failed.clear(); generation++ }
+    fun refresh() { failed.clear(); pending.clear(); generation++ }
 
     fun bind(view: ImageView, url: String?, online: Boolean) {
         val identity = Any()
@@ -37,15 +39,24 @@ internal class CatalogImages(context: Context) {
         if (url == null || closed) return
         memory.get(url)?.let { view.setImageBitmap(it); return }
         if (url in failed) return
+        val target = WeakReference(view) to identity
+        pending[url]?.let { targets ->
+            targets.removeAll { it.first.get() == null || it.first.get() === view }
+            targets.add(target)
+            return
+        }
+        if (pending.size >= 32) return
+        pending[url] = mutableListOf(target)
         val version = generation
         worker.execute {
-            // Do not queue a network fetch for a row that has already scrolled offscreen.
+            if (version != generation || Thread.currentThread().isInterrupted) return@execute
             val result = try {
                 val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it.toInt() and 255) }
                 val file = File(directory, "$key.img")
                 var bitmap = if (file.isFile && file.length() in 1..MAX_BYTES.toLong())
                     decode(file.readBytes()) else null
+                if (bitmap == null && file.exists()) AtomicFile(file).delete()
                 if (bitmap == null && online && !Thread.currentThread().isInterrupted) {
                     val data = fetch(url)
                     bitmap = decode(data)
@@ -62,11 +73,14 @@ internal class CatalogImages(context: Context) {
             } catch (_: Exception) { null }
             main.post {
                 if (closed || version != generation) return@post
+                val targets = pending.remove(url).orEmpty()
                 if (result == null) {
                     if (online && failed.add(url)) diagnostics.record(DiagnosticEvent(EventCode.IMAGE_FAILED))
                 } else {
                     memory.put(url, result)
-                    if (view.tag === identity) view.setImageBitmap(result)
+                    targets.forEach { (ref, marker) ->
+                        ref.get()?.let { if (it.tag === marker) it.setImageBitmap(result) }
+                    }
                 }
             }
         }
@@ -121,6 +135,6 @@ internal class CatalogImages(context: Context) {
             }
     }
 
-    fun close() { closed = true; worker.shutdownNow(); memory.evictAll() }
+    fun close() { closed = true; generation++; pending.clear(); worker.shutdownNow(); memory.evictAll() }
     companion object { private const val MAX_BYTES = 2 * 1024 * 1024 }
 }
