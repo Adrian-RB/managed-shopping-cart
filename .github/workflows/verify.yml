@@ -1,5 +1,8 @@
 name: Lightweight Android verification
+run-name: MSC verification request ${{ github.event.comment.id || inputs.source_sha }}
 on:
+  issue_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -16,18 +19,50 @@ concurrency:
   group: managed-shopping-cart-verification
   cancel-in-progress: false
 jobs:
+  authorize:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.number == 1 && !github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, 'MSC_VERIFY_V1 ')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    outputs:
+      source: ${{ steps.request.outputs.source }}
+      digest: ${{ steps.request.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test and validate exact request on trusted main
+        id: request
+        env:
+          REQUEST_TOKEN: ${{ github.token }}
+          MANUAL_SOURCE: ${{ inputs.source_sha }}
+          MANUAL_DIGEST: ${{ inputs.approved_plan }}
+        run: |
+          python3 -B scripts/ci/test_verification_request.py
+          python3 -B scripts/ci/verification_request.py
   verify:
+    needs: authorize
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      SOURCE_SHA: ${{ inputs.source_sha }}
-      APPROVED_PLAN: ${{ inputs.approved_plan }}
+      SOURCE_SHA: ${{ needs.authorize.outputs.source }}
+      APPROVED_PLAN: ${{ needs.authorize.outputs.digest }}
+      TRUST_SHA: ${{ github.workflow_sha }}
     steps:
       - name: Validate inputs
         shell: bash
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$TRUST_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ -z "$APPROVED_PLAN" || "$APPROVED_PLAN" =~ ^[0-9a-f]{64}$ ]]
       - name: Checkout exact source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -50,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           zip="$RUNNER_TEMP/gradle-8.11.1-bin.zip"
-          curl --fail --silent --show-error --location --proto '=https' --retry 2 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$zip"
+          curl --fail --silent --show-error --location --proto '=https' --retry 1 --retry-delay 5 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$zip"
           echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $zip" | sha256sum --check
           unzip -q "$zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
@@ -66,12 +101,58 @@ jobs:
           for task in compileDebugKotlin testDebugUnitTest lintDebug; do
             grep -Fxq ":app:$task" "$RUNNER_TEMP/tasks.txt"
           done
-          if grep -Ei '(^|:)(assemble|bundle[^A-Z]*Release|packageDebug$|packageRelease$|sign|validateSigning|install|uninstall|connected|managedDevice|publish|upload|deploy|.*AndroidTest)' "$RUNNER_TEMP/tasks.txt"; then
-            echo "Unauthorized task in plan"; exit 1
-          fi
-          digest="$( { printf '%s\n' "$SOURCE_SHA" "${args[@]}" 'Gradle 8.11.1 / JDK17 / SDK35 / ubuntu-24.04'; cat "$RUNNER_TEMP/tasks.txt"; } | sha256sum | cut -d' ' -f1)"
+          # Exact allowlist from the successful Gradle 8.11.1 plan in run 47025874800.
+          # AndroidTest lint model tasks are not instrumentation execution or packaging.
+          cat > "$RUNNER_TEMP/allowed-tasks.txt" <<'ALLOWED_TASKS'
+          :app:checkKotlinGradlePluginConfigurationErrors
+          :app:preBuild
+          :app:preDebugBuild
+          :app:generateDebugBuildConfig
+          :app:checkDebugAarMetadata
+          :app:generateDebugResValues
+          :app:mapDebugSourceSetPaths
+          :app:generateDebugResources
+          :app:mergeDebugResources
+          :app:packageDebugResources
+          :app:parseDebugLocalResources
+          :app:createDebugCompatibleScreenManifests
+          :app:extractDeepLinksDebug
+          :app:processDebugMainManifest
+          :app:processDebugManifest
+          :app:processDebugManifestForPackage
+          :app:processDebugResources
+          :app:compileDebugKotlin
+          :app:javaPreCompileDebug
+          :app:compileDebugJavaWithJavac
+          :app:bundleDebugClassesToRuntimeJar
+          :app:bundleDebugClassesToCompileJar
+          :app:compileDebugUnitTestKotlin
+          :app:preDebugUnitTestBuild
+          :app:javaPreCompileDebugUnitTest
+          :app:compileDebugUnitTestJavaWithJavac
+          :app:processDebugJavaRes
+          :app:processDebugUnitTestJavaRes
+          :app:testDebugUnitTest
+          :app:preDebugAndroidTestBuild
+          :app:generateDebugAndroidTestResValues
+          :app:generateDebugAndroidTestLintModel
+          :app:extractProguardFiles
+          :app:generateDebugLintReportModel
+          :app:generateDebugUnitTestLintModel
+          :app:lintAnalyzeDebug
+          :app:lintAnalyzeDebugAndroidTest
+          :app:lintAnalyzeDebugUnitTest
+          :app:lintReportDebug
+          :app:lintDebug
+          ALLOWED_TASKS
+          while IFS= read -r task; do
+            if ! grep -Fxq -- "$task" "$RUNNER_TEMP/allowed-tasks.txt"; then
+              printf 'Unauthorized or unreviewed task: %s\n' "$task"; exit 1
+            fi
+          done < "$RUNNER_TEMP/tasks.txt"
+          digest="$( { printf '%s\n' "$SOURCE_SHA" "$TRUST_SHA" "${args[@]}" 'Gradle 8.11.1 / JDK17 / SDK35 / ubuntu-24.04'; cat "$RUNNER_TEMP/tasks.txt"; } | sha256sum | cut -d' ' -f1)"
           echo "Exact task plan SHA-256: $digest"
-          printf 'Source: %s\n\nPlan SHA-256: %s\n' "$SOURCE_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Source: %s\nTrusted workflow: %s\n\nPlan SHA-256: %s\n' "$SOURCE_SHA" "$TRUST_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
           if [[ -z "$APPROVED_PLAN" ]]; then
             echo 'Plan only. No executable verification performed.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
