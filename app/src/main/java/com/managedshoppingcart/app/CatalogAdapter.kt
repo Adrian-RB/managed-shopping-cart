@@ -34,6 +34,7 @@ internal class CatalogAdapter(private val activity: Activity, private val images
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(-1,activity.dp(200)))
             addView(TextView(activity).apply { textSize = 26f })
+            addView(TextView(activity).apply { textSize = 18f })
             addView(TextView(activity).apply { textSize = 30f })
             fun action(label: Int, color: Int) = Button(activity).apply {
                 text = activity.getString(label)
@@ -50,9 +51,12 @@ internal class CatalogAdapter(private val activity: Activity, private val images
         }
         images.bind(row.getChildAt(0) as ImageView,item.image,online)
         (row.getChildAt(1) as TextView).text = item.name
-        (row.getChildAt(2) as TextView).text = activity.getString(R.string.catalog_quantity,item.quantity)
-        val add = row.getChildAt(3) as Button
-        val remove = row.getChildAt(4) as Button
+        val detail = row.getChildAt(2) as TextView
+        detail.text = listOf(item.category,item.delivery).filter { it.isNotBlank() }.joinToString(" • ")
+        detail.visibility = if (detail.text.isEmpty()) View.GONE else View.VISIBLE
+        (row.getChildAt(3) as TextView).text = activity.getString(R.string.catalog_quantity,item.quantity)
+        val add = row.getChildAt(4) as Button
+        val remove = row.getChildAt(5) as Button
         add.isEnabled = editable && item.quantity < Int.MAX_VALUE
         remove.isEnabled = editable && item.quantity > 0
         add.contentDescription = activity.getString(R.string.add_product,item.name)

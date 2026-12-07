@@ -42,8 +42,8 @@ android {
         applicationId = "com.managedshoppingcart.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0.1-dev"
+        versionCode = 2
+        versionName = "0.0.2-dev"
         buildConfigField("String", "SOURCE_REVISION", "\"$sourceRevision\"")
     }
     signingConfigs {

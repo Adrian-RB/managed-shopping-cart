@@ -227,9 +227,9 @@ class MainActivity : Activity() {
                         list.setSelectionFromTop(position, offset)
                         if (loaded.rejected > 0 || loaded.rejectedImages > 0) {
                             Diagnostics.get(this).record(DiagnosticEvent(EventCode.CATALOG_INVALID, correlation = correlation))
-                            finishStatus(R.string.catalog_partial)
-                            status.text = getString(R.string.catalog_partial_counts, loaded.rejected, loaded.rejectedImages)
-                        } else finishStatus(if (hadPending) R.string.update_reconciled else if (loaded.products.isEmpty()) R.string.catalog_empty else R.string.catalog_ready)
+                        }
+                        if (loaded.rejected > 0) finishStatus(R.string.catalog_partial)
+                        else finishStatus(if (hadPending) R.string.update_reconciled else if (loaded.products.isEmpty()) R.string.catalog_empty else R.string.catalog_ready)
                     }
                 } else {
                     val error = outcome.exceptionOrNull()

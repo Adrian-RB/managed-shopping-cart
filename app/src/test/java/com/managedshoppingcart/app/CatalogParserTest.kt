@@ -34,11 +34,39 @@ class CatalogParserTest {
         assertEquals(Int.MAX_VALUE,CatalogParser.quantity(Int.MAX_VALUE))
     }
     @Test fun invalidImageDoesNotHideProduct() {
-        val result = CatalogParser.parse(listOf(header,row("A","1",1,"https://i5.walmartimages.com/a.jpg"),row("B","2",1,"https://example.org/b.jpg")))
+        val result = CatalogParser.parse(listOf(header,row("A","1",1,"http://example.org/a.jpg"),row("B","2",1,"https://example.org/b.jpg")))
         assertEquals(2,result.products.size)
         assertEquals(1,result.rejectedImages)
         assertNull(result.products.first().image)
         assertEquals("https://example.org/b.jpg",result.products.last().image)
+    }
+    @Test fun modernCatalogAndRetailers() {
+        val h = SheetContract.catalogHeaders
+        val result = CatalogParser.parse(listOf(h,
+            listOf("A","Bakery",2,"https://www.walmart.com/ip/product/123","https://i5.walmartimages.com/a.jpg","Store Delivery"),
+            listOf("B","Household",0,"https://www.example.com/product/123?variant=4","","Shipping")))
+        assertEquals(0,result.rejected)
+        assertEquals(0,result.rejectedImages)
+        assertEquals(listOf(2,0),result.products.map { it.quantity })
+        assertEquals("Bakery",result.products[0].category)
+        assertEquals("Store Delivery",result.products[0].delivery)
+        assertEquals("https://i5.walmartimages.com/a.jpg",result.products[0].image)
+        assertEquals("https://www.example.com/product/123?variant=4",result.products[1].key)
+        assertNull(CatalogParser.retailerKey("http://example.com/a"))
+        assertNull(CatalogParser.retailerKey("https://user@example.com/a"))
+        assertNull(CatalogParser.retailerKey("https://www.walmart.com/invalid"))
+        assertNull(CatalogParser.authorizedImage("https://www.walmart.com/ip/123"))
+        assertTrue(CatalogParser.parse(listOf(h)).products.isEmpty())
+    }
+    @Test fun modernDuplicatesAndMissingLinksFailClosed() {
+        val h = SheetContract.catalogHeaders
+        val result = CatalogParser.parse(listOf(h,
+            listOf("A","Bakery",2,"https://walmart.com/ip/a/123"),
+            listOf("B","Bakery",0,"https://www.walmart.com/ip/123"),
+            listOf("C","Bakery",0,""),
+            listOf("D","Bakery",1,"https://example.org/product/456")))
+        assertEquals(3,result.rejected)
+        assertEquals(listOf("D"),result.products.map { it.name })
     }
     @Test(expected=IllegalArgumentException::class) fun invalidHeaders() {
         CatalogParser.parse(listOf(listOf("Wrong","Walmart URL","Quantity")))
