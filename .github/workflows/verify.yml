@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: Exact authorized candidate SHA
+        description: 'APPLICATION source SHA (not workflow SHA): a21acb91e39ef2eccdd649159ae00040a719a052'
         required: true
         type: string
       approved_plan:
-        description: Exact Build it approval comment ID
+        description: 'New exact Build it approval comment ID'
         required: true
         type: string
 permissions:
