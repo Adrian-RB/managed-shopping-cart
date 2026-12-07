@@ -1,3 +1,6 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,14 +16,14 @@ require(hasDevSigning || devSigningValues.values.all { it.isNullOrBlank() }) {
 }
 if (hasDevSigning) {
     val fingerprint = try {
-        val keyStore = java.security.KeyStore.getInstance("PKCS12")
+        val keyStore = KeyStore.getInstance("PKCS12")
         val password = devSigningValues.getValue("DEV_KEYSTORE_PASSWORD")!!.toCharArray()
         try {
             file(devSigningValues.getValue("DEV_KEYSTORE_PATH")!!).inputStream().use { keyStore.load(it, password) }
             val alias = devSigningValues.getValue("DEV_KEY_ALIAS")!!
             require(keyStore.isKeyEntry(alias))
             val cert = requireNotNull(keyStore.getCertificate(alias))
-            java.security.MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+            MessageDigest.getInstance("SHA-256").digest(cert.encoded)
                 .joinToString("") { "%02X".format(it.toInt() and 0xff) }
         } finally {
             password.fill('\u0000')
