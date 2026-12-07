@@ -37,4 +37,5 @@
     <string name="update_changed">The list changed. No quantity was saved. Check the updated list before trying again.</string>
     <string name="update_not_sent">Quantity not saved. Reload the grocery list before trying again.</string>
     <string name="update_unknown">Could not confirm whether the quantity was saved. Reload the grocery list before changing anything.</string>
+    <string name="update_reconciled">Current quantities reloaded after an interrupted change. Check them before tapping again.</string>
 </resources>

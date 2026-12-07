@@ -79,7 +79,11 @@ class MainActivity : Activity() {
         layout.addView(retry)
         images = CatalogImages(this)
         adapter = CatalogAdapter(this, images, ::changeQuantity)
-        list = ListView(this).apply { adapter = this@MainActivity.adapter }
+        list = ListView(this).apply {
+            adapter = this@MainActivity.adapter
+            itemsCanFocus = true
+            descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
         layout.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(layout)
         applySystemInsets(layout)
@@ -114,6 +118,11 @@ class MainActivity : Activity() {
 
     private fun authorize(pick: Boolean) {
         if (busy || !foreground) return
+        if (pick && prefs.getBoolean("pending_write",false)) {
+            status.setText(R.string.update_unknown)
+            retry.visibility = View.VISIBLE
+            return
+        }
         busy = true
         fresh = false
         accessToken = null
@@ -204,6 +213,7 @@ class MainActivity : Activity() {
                             correlation = correlation, remote = Outcome.COMMITTED, durationMs = elapsed))
                         val position = if (pick) 0 else list.firstVisiblePosition
                         val offset = if (pick) 0 else list.getChildAt(0)?.top ?: 0
+                        val hadPending = prefs.getBoolean("pending_write",false)
                         val reconciled = prefs.edit().remove("pending_write").commit()
                         activeId = id
                         accessToken = if (foreground) token else null
@@ -220,7 +230,7 @@ class MainActivity : Activity() {
                             Diagnostics.get(this).record(DiagnosticEvent(EventCode.CATALOG_INVALID, correlation = correlation))
                             finishStatus(R.string.catalog_partial)
                             status.text = getString(R.string.catalog_partial_counts, loaded.rejected, loaded.rejectedImages)
-                        } else finishStatus(if (loaded.products.isEmpty()) R.string.catalog_empty else R.string.catalog_ready)
+                        } else finishStatus(if (hadPending) R.string.update_reconciled else if (loaded.products.isEmpty()) R.string.catalog_empty else R.string.catalog_ready)
                     }
                 } else {
                     val error = outcome.exceptionOrNull()
@@ -234,9 +244,10 @@ class MainActivity : Activity() {
     }
 
     private fun finishFailure(code: EventCode, message: Int, correlation: UUID? = null,
-                              duration: Long? = null, httpStatus: Int? = null) {
-        Diagnostics.get(this).record(DiagnosticEvent(code, correlation = correlation,
-            local = Outcome.PRESERVED, remote = Outcome.FAILED, retry = Retry.SAFE,
+                              duration: Long? = null, httpStatus: Int? = null, record: Boolean = true) {
+        if (record) Diagnostics.get(this).record(DiagnosticEvent(code, correlation = correlation,
+            local = Outcome.PRESERVED, remote = if (code == EventCode.UPDATE_UNKNOWN) Outcome.UNKNOWN else Outcome.FAILED,
+            retry = if (code == EventCode.UPDATE_UNKNOWN) Retry.UNSAFE else Retry.SAFE,
             durationMs = duration, httpStatus = httpStatus))
         fresh = false
         accessToken = null
@@ -295,11 +306,11 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 when (result) {
                     is QuantityResult.Saved -> if (cleared) showUpdated(result.snapshot,R.string.quantity_saved)
-                        else finishFailure(EventCode.UPDATE_UNKNOWN,R.string.update_unknown)
+                        else finishFailure(EventCode.UPDATE_UNKNOWN,R.string.update_unknown, record = false)
                     is QuantityResult.Changed -> if (cleared) showUpdated(result.snapshot,R.string.update_changed)
-                        else finishFailure(EventCode.UPDATE_NOT_SENT,R.string.update_not_sent)
-                    is QuantityResult.NotSent -> finishFailure(EventCode.UPDATE_NOT_SENT,R.string.update_not_sent)
-                    is QuantityResult.Unknown -> finishFailure(EventCode.UPDATE_UNKNOWN,R.string.update_unknown)
+                        else finishFailure(EventCode.UPDATE_NOT_SENT,R.string.update_not_sent, record = false)
+                    is QuantityResult.NotSent -> finishFailure(EventCode.UPDATE_NOT_SENT,R.string.update_not_sent, record = false)
+                    is QuantityResult.Unknown -> finishFailure(EventCode.UPDATE_UNKNOWN,R.string.update_unknown, record = false)
                 }
             }
         }
@@ -309,7 +320,7 @@ class MainActivity : Activity() {
         val pos = list.firstVisiblePosition
         val offset = list.getChildAt(0)?.top ?: 0
         snapshot = loaded
-        fresh = foreground && accessToken != null
+        fresh = foreground && accessToken != null && !refreshRequested
         adapter.submit(loaded,fresh)
         list.setSelectionFromTop(pos,offset)
         finishStatus(message)

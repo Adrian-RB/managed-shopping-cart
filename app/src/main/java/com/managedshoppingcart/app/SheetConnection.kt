@@ -45,7 +45,7 @@ internal object SheetConnection {
         val response = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id/values/${Uri.encode(range)}?valueInputOption=RAW&includeValuesInResponse=true&responseValueRenderOption=UNFORMATTED_VALUE", body = body)
         val returned = response.optJSONObject("updatedData")?.optJSONArray("values")?.optJSONArray(0)?.opt(0)
         if (response.optString("spreadsheetId") != id || response.optInt("updatedCells") != 1 ||
-            response.optString("updatedRange") != range || returned == null ||
+            response.optString("updatedRange") !in setOf(range, "'Catalog'!C$row", "$range:C$row", "'Catalog'!C$row:C$row") || returned == null ||
             CatalogParser.quantity(returned) != quantity) throw InvalidSheetException()
     }
 
