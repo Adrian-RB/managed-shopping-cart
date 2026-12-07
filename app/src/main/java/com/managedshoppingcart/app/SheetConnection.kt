@@ -2,6 +2,7 @@ package com.managedshoppingcart.app
 
 import android.net.Uri
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URL
@@ -36,7 +37,19 @@ internal object SheetConnection {
         return CatalogParser.parse(rows)
     }
 
-    private fun get(token: String, url: String, limit: Int = 65536): JSONObject {
+    fun writeQuantity(token: String, id: String, row: Int, quantity: Int) {
+        require(SheetContract.selectedId(id) == id && row in 2..2001 && quantity >= 0)
+        val range = "Catalog!C$row"
+        val body = JSONObject().put("range", range).put("majorDimension", "ROWS")
+            .put("values", JSONArray().put(JSONArray().put(quantity))).toString().toByteArray(Charsets.UTF_8)
+        val response = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id/values/${Uri.encode(range)}?valueInputOption=RAW&includeValuesInResponse=true&responseValueRenderOption=UNFORMATTED_VALUE", body = body)
+        val returned = response.optJSONObject("updatedData")?.optJSONArray("values")?.optJSONArray(0)?.opt(0)
+        if (response.optString("spreadsheetId") != id || response.optInt("updatedCells") != 1 ||
+            response.optString("updatedRange") != range || returned == null ||
+            CatalogParser.quantity(returned) != quantity) throw InvalidSheetException()
+    }
+
+    private fun get(token: String, url: String, limit: Int = 65536, body: ByteArray? = null): JSONObject {
         val connection = URL(url).openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -44,6 +57,13 @@ internal object SheetConnection {
             connection.readTimeout = 15000
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                connection.requestMethod = "PUT"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.setFixedLengthStreamingMode(body.size)
+                connection.outputStream.use { it.write(body) }
+            }
             val status = connection.responseCode
             if (status != 200) throw SheetAccessException(status)
             val data = connection.inputStream.use { input ->

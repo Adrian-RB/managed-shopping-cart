@@ -1,6 +1,7 @@
 package com.managedshoppingcart.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
@@ -17,7 +18,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker get() = sheetWorker
     private val prefs by lazy { getSharedPreferences("sheet_connection", MODE_PRIVATE) }
     private lateinit var status: TextView
     private lateinit var connect: Button
@@ -28,6 +29,11 @@ class MainActivity : Activity() {
     private lateinit var adapter: CatalogAdapter
     private lateinit var list: ListView
     private var snapshot: CatalogSnapshot? = null
+    private var accessToken: String? = null
+    private var activeId: String? = null
+    private var refreshRequested = false
+    private var fresh = false
+    private lateinit var retry: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,19 +56,29 @@ class MainActivity : Activity() {
         }
         layout.addView(status)
         connect = Button(this).apply {
-            text = getString(if (savedId() == null) R.string.connect_sheet else R.string.change_sheet)
+            text = getString(if (savedId() == null) R.string.connect_sheet else R.string.caregiver)
             minHeight = dp(56)
             isEnabled = !busy
-            setOnClickListener { authorize(true) }
+            setOnClickListener {
+                if (savedId() == null) authorize(true)
+                else AlertDialog.Builder(this@MainActivity).setTitle(R.string.caregiver)
+                    .setItems(arrayOf(getString(R.string.change_sheet),getString(R.string.diagnostics))) { _, choice ->
+                        if (choice == 0) authorize(true)
+                        else startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java))
+                    }.setNegativeButton(android.R.string.cancel,null).show()
+            }
         }
         layout.addView(connect)
-        layout.addView(Button(this).apply {
-            text = getString(R.string.diagnostics)
+        retry = Button(this).apply {
+            text = getString(R.string.reload_list)
+            textSize = 20f
             minHeight = dp(56)
-            setOnClickListener { startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java)) }
-        })
+            visibility = View.GONE
+            setOnClickListener { authorize(false) }
+        }
+        layout.addView(retry)
         images = CatalogImages(this)
-        adapter = CatalogAdapter(this, images)
+        adapter = CatalogAdapter(this, images, ::changeQuantity)
         list = ListView(this).apply { adapter = this@MainActivity.adapter }
         layout.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(layout)
@@ -73,10 +89,14 @@ class MainActivity : Activity() {
         super.onResume()
         foreground = true
         if (!busy && savedId() != null) authorize(false)
+        else if (busy && !awaitingPicker) refreshRequested = true
     }
 
     override fun onPause() {
         foreground = false
+        accessToken = null
+        fresh = false
+        if (::adapter.isInitialized) snapshot?.let { adapter.submit(it, false) }
         super.onPause()
     }
 
@@ -86,7 +106,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        worker.shutdownNow()
         images.close()
         super.onDestroy()
     }
@@ -96,7 +115,10 @@ class MainActivity : Activity() {
     private fun authorize(pick: Boolean) {
         if (busy || !foreground) return
         busy = true
+        fresh = false
+        accessToken = null
         connect.isEnabled = false
+        retry.visibility = View.GONE
         status.setText(R.string.connection_checking)
         snapshot?.let { adapter.submit(it, false) }
         val request = AuthorizationRequest.builder()
@@ -144,6 +166,7 @@ class MainActivity : Activity() {
         awaitingPicker = false
         if (resultCode != RESULT_OK || data == null) {
             finishStatus(R.string.connection_cancelled)
+            retry.visibility = if (savedId() != null) View.VISIBLE else View.GONE
             return
         }
         try {
@@ -181,9 +204,17 @@ class MainActivity : Activity() {
                             correlation = correlation, remote = Outcome.COMMITTED, durationMs = elapsed))
                         val position = if (pick) 0 else list.firstVisiblePosition
                         val offset = if (pick) 0 else list.getChildAt(0)?.top ?: 0
+                        val reconciled = prefs.edit().remove("pending_write").commit()
+                        activeId = id
+                        accessToken = if (foreground) token else null
                         snapshot = loaded
+                        fresh = foreground && reconciled
                         images.refresh()
-                        adapter.submit(loaded, true)
+                        adapter.submit(loaded, fresh)
+                        if (!reconciled) {
+                            finishFailure(EventCode.UPDATE_UNKNOWN,R.string.update_unknown)
+                            return@runOnUiThread
+                        }
                         list.setSelectionFromTop(position, offset)
                         if (loaded.rejected > 0 || loaded.rejectedImages > 0) {
                             Diagnostics.get(this).record(DiagnosticEvent(EventCode.CATALOG_INVALID, correlation = correlation))
@@ -207,19 +238,99 @@ class MainActivity : Activity() {
         Diagnostics.get(this).record(DiagnosticEvent(code, correlation = correlation,
             local = Outcome.PRESERVED, remote = Outcome.FAILED, retry = Retry.SAFE,
             durationMs = duration, httpStatus = httpStatus))
+        fresh = false
+        accessToken = null
         snapshot?.let { adapter.submit(it, false) }
         finishStatus(message)
+        retry.visibility = if (savedId() != null) View.VISIBLE else View.GONE
         if (snapshot != null) status.text = getString(R.string.catalog_stale, getString(message))
+    }
+
+    private fun changeQuantity(shown: ProductRow, delta: Int) {
+        val token = accessToken ?: return
+        val id = activeId ?: return
+        val current = snapshot ?: return
+        if (busy || !foreground || !fresh || savedId() != id ||
+            current.products.singleOrNull { it.key == shown.key } != shown) return
+        if (delta !in listOf(-1,1) || delta < 0 && shown.quantity == 0 ||
+            delta > 0 && shown.quantity == Int.MAX_VALUE) return
+        busy = true
+        fresh = false
+        connect.isEnabled = false
+        retry.visibility = View.GONE
+        adapter.submit(current,true,false)
+        status.setText(R.string.saving_quantity)
+        val correlation = UUID.randomUUID()
+        val started = SystemClock.elapsedRealtime()
+        worker.execute {
+            val result = QuantityUpdate.apply(shown,delta,
+                read = { SheetConnection.load(token,id) },
+                beforeWrite = { prefs.edit().putBoolean("pending_write",true).commit() },
+                write = { row, qty -> SheetConnection.writeQuantity(token,id,row,qty) })
+            val cleared = if (result is QuantityResult.Saved || result is QuantityResult.Changed)
+                prefs.edit().remove("pending_write").commit() else false
+            val duration = SystemClock.elapsedRealtime() - started
+            val code = when (result) {
+                is QuantityResult.Saved -> if (cleared) EventCode.UPDATE_SAVED else EventCode.UPDATE_UNKNOWN
+                is QuantityResult.Changed -> EventCode.UPDATE_CHANGED
+                is QuantityResult.NotSent -> EventCode.UPDATE_NOT_SENT
+                is QuantityResult.Unknown -> EventCode.UPDATE_UNKNOWN
+            }
+            val error = when (result) {
+                is QuantityResult.Unknown -> result.error
+                is QuantityResult.NotSent -> result.error
+                else -> null
+            }
+            Diagnostics.get(applicationContext).record(DiagnosticEvent(code,
+                correlation = correlation, durationMs = duration,
+                local = Outcome.PRESERVED,
+                remote = when (code) {
+                    EventCode.UPDATE_SAVED -> Outcome.COMMITTED
+                    EventCode.UPDATE_UNKNOWN -> Outcome.UNKNOWN
+                    else -> Outcome.PRESERVED
+                },
+                retry = if (code == EventCode.UPDATE_UNKNOWN) Retry.UNSAFE else Retry.NA,
+                httpStatus = (error as? SheetAccessException)?.status))
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                when (result) {
+                    is QuantityResult.Saved -> if (cleared) showUpdated(result.snapshot,R.string.quantity_saved)
+                        else finishFailure(EventCode.UPDATE_UNKNOWN,R.string.update_unknown)
+                    is QuantityResult.Changed -> if (cleared) showUpdated(result.snapshot,R.string.update_changed)
+                        else finishFailure(EventCode.UPDATE_NOT_SENT,R.string.update_not_sent)
+                    is QuantityResult.NotSent -> finishFailure(EventCode.UPDATE_NOT_SENT,R.string.update_not_sent)
+                    is QuantityResult.Unknown -> finishFailure(EventCode.UPDATE_UNKNOWN,R.string.update_unknown)
+                }
+            }
+        }
+    }
+
+    private fun showUpdated(loaded: CatalogSnapshot, message: Int) {
+        val pos = list.firstVisiblePosition
+        val offset = list.getChildAt(0)?.top ?: 0
+        snapshot = loaded
+        fresh = foreground && accessToken != null
+        adapter.submit(loaded,fresh)
+        list.setSelectionFromTop(pos,offset)
+        finishStatus(message)
     }
 
     private fun finishStatus(message: Int) {
         busy = false
         status.setText(message)
-        connect.setText(if (savedId() == null) R.string.connect_sheet else R.string.change_sheet)
+        connect.setText(if (savedId() == null) R.string.connect_sheet else R.string.caregiver)
         connect.isEnabled = true
+        if (refreshRequested && foreground && savedId() != null) {
+            refreshRequested = false
+            // Defer until the current UI result has finished; no concurrent operation.
+            list.post { if (!busy && foreground) authorize(false) }
+        }
     }
 
-    companion object { private const val PICK_REQUEST = 201 }
+    companion object {
+        private const val PICK_REQUEST = 201
+        private val sheetWorker = Executors.newSingleThreadExecutor()
+    }
 }
 
 internal fun Activity.dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()

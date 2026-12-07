@@ -26,4 +26,15 @@
     <string name="catalog_partial">Some entries need attention.</string>
     <string name="catalog_partial_counts">Some entries need attention. Invalid rows: %1$d. Unavailable image links: %2$d.</string>
     <string name="catalog_stale">%1$s Last loaded list shown; not current.</string>
+    <string name="caregiver">Caregiver setup</string>
+    <string name="reload_list">Reload grocery list</string>
+    <string name="add_quantity">+ Add</string>
+    <string name="remove_quantity">− Remove</string>
+    <string name="add_product">Add one %1$s</string>
+    <string name="remove_product">Remove one %1$s</string>
+    <string name="saving_quantity">Saving quantity…</string>
+    <string name="quantity_saved">Quantity saved</string>
+    <string name="update_changed">The list changed. No quantity was saved. Check the updated list before trying again.</string>
+    <string name="update_not_sent">Quantity not saved. Reload the grocery list before trying again.</string>
+    <string name="update_unknown">Could not confirm whether the quantity was saved. Reload the grocery list before changing anything.</string>
 </resources>
