@@ -3,16 +3,33 @@ package com.managedshoppingcart.app
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import java.util.UUID
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val prefs by lazy { getSharedPreferences("sheet_connection", MODE_PRIVATE) }
+    private lateinit var status: TextView
+    private lateinit var connect: Button
+    private var busy = false
+    private var awaitingPicker = false
+    private var foreground = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Diagnostics.get(this).installCrashHook()
         if (savedInstanceState == null) Diagnostics.get(this).record(DiagnosticEvent(EventCode.APP_STARTED))
+        awaitingPicker = savedInstanceState?.getBoolean("awaiting_picker") == true
+        busy = awaitingPicker
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(20))
@@ -21,10 +38,19 @@ class MainActivity : Activity() {
             text = getString(R.string.app_name)
             textSize = 32f
         })
-        layout.addView(TextView(this).apply {
-            text = getString(R.string.setup_pending)
+        status = TextView(this).apply {
+            text = getString(if (busy || savedId() != null) R.string.connection_checking else R.string.connection_needed)
             textSize = 22f
-        })
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        layout.addView(status)
+        connect = Button(this).apply {
+            text = getString(if (savedId() == null) R.string.connect_sheet else R.string.change_sheet)
+            minHeight = dp(56)
+            isEnabled = !busy
+            setOnClickListener { authorize(true) }
+        }
+        layout.addView(connect)
         layout.addView(Button(this).apply {
             text = getString(R.string.diagnostics)
             minHeight = dp(56)
@@ -33,6 +59,145 @@ class MainActivity : Activity() {
         setContentView(layout)
         applySystemInsets(layout)
     }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        if (!busy && savedId() != null) authorize(false)
+    }
+
+    override fun onPause() {
+        foreground = false
+        super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("awaiting_picker", awaitingPicker)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun savedId() = SheetContract.selectedId(prefs.getString("file_id", null))
+
+    private fun authorize(pick: Boolean) {
+        if (busy || !foreground) return
+        busy = true
+        connect.isEnabled = false
+        status.setText(R.string.connection_checking)
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope(SheetContract.SCOPE)))
+            .setOptOutIncludingGrantedScopes(true)
+        if (pick) {
+            request.setPrompt(AuthorizationRequest.Prompt.CONSENT or AuthorizationRequest.Prompt.SELECT_ACCOUNT)
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_MIMETYPES, SheetContract.MIME)
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_ALLOW_MULTIPLE, "false")
+        }
+        Identity.getAuthorizationClient(this).authorize(request.build())
+            .addOnSuccessListener { result ->
+                if (isDestroyed || isFinishing) return@addOnSuccessListener
+                if (result.hasResolution()) {
+                    if (!pick || !foreground) {
+                        finishFailure(EventCode.AUTH_FAILED, R.string.connection_failed)
+                    } else {
+                        val pending = result.pendingIntent
+                        if (pending == null) {
+                            finishFailure(EventCode.AUTH_FAILED, R.string.connection_failed)
+                        } else {
+                            awaitingPicker = true
+                            try {
+                                @Suppress("DEPRECATION")
+                                startIntentSenderForResult(pending.intentSender, PICK_REQUEST, null, 0, 0, 0)
+                            } catch (_: Exception) {
+                                awaitingPicker = false
+                                finishFailure(EventCode.AUTH_FAILED, R.string.connection_failed)
+                            }
+                        }
+                    }
+                } else {
+                    handleResult(result, pick)
+                }
+            }.addOnFailureListener {
+                if (!isDestroyed && !isFinishing) finishFailure(EventCode.AUTH_FAILED, R.string.connection_failed)
+            }
+    }
+
+    @Deprecated("Legacy Activity result used to keep dependencies minimal")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_REQUEST) return
+        awaitingPicker = false
+        if (resultCode != RESULT_OK || data == null) {
+            finishStatus(R.string.connection_cancelled)
+            return
+        }
+        try {
+            handleResult(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data), true)
+        } catch (_: Exception) {
+            finishFailure(EventCode.AUTH_FAILED, R.string.connection_failed)
+        }
+    }
+
+    private fun handleResult(result: AuthorizationResult, pick: Boolean) {
+        val token = result.accessToken
+        if (token.isNullOrBlank() || result.grantedScopes.toSet() != setOf(SheetContract.SCOPE)) {
+            finishFailure(EventCode.AUTH_FAILED, R.string.connection_failed)
+            return
+        }
+        val id = if (pick) SheetContract.selectedId(result.tokenResponseParams?.getString("picked_file_ids"))
+            else savedId()
+        if (id == null) {
+            finishFailure(EventCode.SHEET_INVALID, R.string.connection_invalid)
+            return
+        }
+        val started = SystemClock.elapsedRealtime()
+        val correlation = UUID.randomUUID()
+        worker.execute {
+            val outcome = try {
+                SheetConnection.validate(token, id)
+                null
+            } catch (e: Exception) { e }
+            val elapsed = SystemClock.elapsedRealtime() - started
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (outcome == null) {
+                    if (pick && !prefs.edit().putString("file_id", id).commit()) {
+                        finishFailure(EventCode.LOAD_FAILED, R.string.connection_storage, correlation, elapsed)
+                    } else {
+                        Diagnostics.get(this).record(DiagnosticEvent(EventCode.SHEET_CONNECTED,
+                            correlation = correlation, remote = Outcome.COMMITTED, durationMs = elapsed))
+                        finishStatus(R.string.connection_ready)
+                    }
+                } else {
+                    val invalid = outcome is InvalidSheetException
+                    finishFailure(if (invalid) EventCode.SHEET_INVALID else EventCode.LOAD_FAILED,
+                        if (invalid) R.string.connection_invalid else R.string.connection_failed,
+                        correlation, elapsed, (outcome as? SheetAccessException)?.status)
+                }
+            }
+        }
+    }
+
+    private fun finishFailure(code: EventCode, message: Int, correlation: UUID? = null,
+                              duration: Long? = null, httpStatus: Int? = null) {
+        Diagnostics.get(this).record(DiagnosticEvent(code, correlation = correlation,
+            local = Outcome.PRESERVED, remote = Outcome.FAILED, retry = Retry.SAFE,
+            durationMs = duration, httpStatus = httpStatus))
+        finishStatus(message)
+    }
+
+    private fun finishStatus(message: Int) {
+        busy = false
+        status.setText(message)
+        connect.setText(if (savedId() == null) R.string.connect_sheet else R.string.change_sheet)
+        connect.isEnabled = true
+    }
+
+    companion object { private const val PICK_REQUEST = 201 }
 }
 
 internal fun Activity.dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()

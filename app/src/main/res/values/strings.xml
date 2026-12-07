@@ -11,4 +11,13 @@
     <string name="exported">Diagnostics exported.</string>
     <string name="operation_failed">This operation could not be completed. Please try again or ask your caregiver for help.</string>
     <string name="cleared">Diagnostic history cleared.</string>
+    <string name="connect_sheet">Connect grocery spreadsheet</string>
+    <string name="change_sheet">Reconnect or select a spreadsheet</string>
+    <string name="connection_checking">Checking spreadsheet access…</string>
+    <string name="connection_ready">Spreadsheet connected. Shopping controls are not yet available.</string>
+    <string name="connection_needed">Ask your caregiver to connect your grocery spreadsheet.</string>
+    <string name="connection_cancelled">Connection not changed.</string>
+    <string name="connection_failed">Spreadsheet access could not be confirmed. Ask your caregiver to reconnect or check the Internet connection.</string>
+    <string name="connection_invalid">Choose an editable spreadsheet with the Catalog tab and required headers.</string>
+    <string name="connection_storage">The connection could not be saved on this phone. Please try again.</string>
 </resources>

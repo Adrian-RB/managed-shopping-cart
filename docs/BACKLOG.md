@@ -3,7 +3,7 @@
 | ID | Status | Milestone | Scope / evidence |
 |---|---|---|---|
 | WP01 | V1 PASS, not integrated | 0.0.1 | Foundation; [run](https://github.com/Adrian-RB/managed-shopping-cart/actions/runs/47747333557); diagnostics history filter pending |
-| WP02 | In progress | 0.0.1 | Google authorization, picker and file-scoped access; actual signed device read/write proof pending |
+| WP02 | In progress | 0.0.1 | Google authorization/picker and access check source implemented; V1, lifecycle/device and actual safe read/write proof pending |
 | WP03 | Pending | 0.0.1 | Catalog validation and permitted image route/fallback |
 | WP04 | Pending | 0.0.1 | Accessible UI, serialized quantity changes, reconciliation, refresh |
 | WP05 | Pending | 0.0.1 | Integrated verification, signed DEV artifact and owner acceptance, separate gates |

@@ -78,6 +78,7 @@ android {
     }
 }
 dependencies {
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     testImplementation("junit:junit:4.13.2")
 }
 
