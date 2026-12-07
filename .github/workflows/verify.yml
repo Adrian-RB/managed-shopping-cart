@@ -1,5 +1,5 @@
 name: Managed Shopping Cart — exact-source DEV APK
-run-name: MSC DEV build ${ inputs.source_sha }
+run-name: MSC DEV build ${{ inputs.source_sha }}
 on:
   workflow_dispatch:
     inputs:
@@ -23,14 +23,14 @@ jobs:
       issues: read
       actions: read
     outputs:
-      source: ${ steps.check.outputs.source }
+      source: ${{ steps.check.outputs.source }}
     steps:
       - name: Confirm exact recorded approval and prior V1
         id: check
         env:
-          TOKEN: ${ github.token }
-          SOURCE: ${ inputs.source_sha }
-          APPROVAL: ${ inputs.approved_plan }
+          TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.source_sha }}
+          APPROVAL: ${{ inputs.approved_plan }}
         run: |
           python3 - <<'PY'
           import json, os, re, urllib.request
@@ -76,12 +76,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      SOURCE_SHA: ${ needs.authorize.outputs.source }
+      SOURCE_SHA: ${{ needs.authorize.outputs.source }}
     steps:
       - name: Checkout exact reviewed application
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${ needs.authorize.outputs.source }
+          ref: ${{ needs.authorize.outputs.source }}
           persist-credentials: false
       - name: Verify exact clean source
         run: |
@@ -106,10 +106,10 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
       - name: Assemble exact DEV APK with registered signing identity
         env:
-          DEV_KEYSTORE_BASE64: ${ secrets.DEV_KEYSTORE_BASE64 }
-          DEV_KEYSTORE_PASSWORD: ${ secrets.DEV_KEYSTORE_PASSWORD }
-          DEV_KEY_ALIAS: ${ secrets.DEV_KEY_ALIAS }
-          DEV_KEY_PASSWORD: ${ secrets.DEV_KEY_PASSWORD }
+          DEV_KEYSTORE_BASE64: ${{ secrets.DEV_KEYSTORE_BASE64 }}
+          DEV_KEYSTORE_PASSWORD: ${{ secrets.DEV_KEYSTORE_PASSWORD }}
+          DEV_KEY_ALIAS: ${{ secrets.DEV_KEY_ALIAS }}
+          DEV_KEY_PASSWORD: ${{ secrets.DEV_KEY_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -195,7 +195,7 @@ jobs:
           path: dist
       - name: Confirm exact tested bytes
         env:
-          SOURCE_SHA: ${ needs.authorize.outputs.source }
+          SOURCE_SHA: ${{ needs.authorize.outputs.source }}
         run: |
           set -euo pipefail
           test "$(cat dist/SOURCE-COMMIT.txt)" = "$SOURCE_SHA"
