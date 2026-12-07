@@ -428,7 +428,7 @@ class MainActivity : Activity() {
         fun options(title: Int, choices: List<String>, selection: Int): Spinner {
             val spinner = Spinner(this).apply {
                 id = View.generateViewId()
-                minHeight = dp(48)
+                minimumHeight = dp(48)
                 contentDescription = getString(title)
                 adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices)
                 setSelection(selection.coerceIn(0, choices.lastIndex))
