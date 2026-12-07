@@ -38,4 +38,11 @@
     <string name="update_not_sent">Quantity not saved. Reload the grocery list before trying again.</string>
     <string name="update_unknown">Could not confirm whether the quantity was saved. Reload the grocery list before changing anything.</string>
     <string name="update_reconciled">Current quantities reloaded after an interrupted change. Check them before tapping again.</string>
+    <string name="filter_diagnostics">Filter diagnostics</string>
+    <string name="filter_severity">Severity</string>
+    <string name="filter_component">Component</string>
+    <string name="filter_reset">Reset filters</string>
+    <string name="filter_all">All</string>
+    <string name="copy_selected">Copy selected reports</string>
+    <string name="diagnostic_count">Matching reports: %1$d</string>
 </resources>

@@ -28,7 +28,7 @@ class CatalogParserTest {
         assertEquals(2,result.rejected)
     }
     @Test fun invalidQuantities() {
-        listOf(-1,1.5,"1.1","NaN",true,"2147483648").forEach { assertNull(CatalogParser.quantity(it)) }
+        listOf(-1,1.5,"1.1","NaN",true,"2147483648","=1","=SUM(A1:A2)").forEach { assertNull(CatalogParser.quantity(it)) }
         assertEquals(0,CatalogParser.quantity(""))
         assertEquals(1,CatalogParser.quantity(1.0))
         assertEquals(Int.MAX_VALUE,CatalogParser.quantity(Int.MAX_VALUE))

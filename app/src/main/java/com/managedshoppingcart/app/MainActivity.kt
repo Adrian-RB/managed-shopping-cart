@@ -60,8 +60,7 @@ class MainActivity : Activity() {
             minHeight = dp(56)
             isEnabled = !busy
             setOnClickListener {
-                if (savedId() == null) authorize(true)
-                else AlertDialog.Builder(this@MainActivity).setTitle(R.string.caregiver)
+                AlertDialog.Builder(this@MainActivity).setTitle(R.string.caregiver)
                     .setItems(arrayOf(getString(R.string.change_sheet),getString(R.string.diagnostics))) { _, choice ->
                         if (choice == 0) authorize(true)
                         else startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java))

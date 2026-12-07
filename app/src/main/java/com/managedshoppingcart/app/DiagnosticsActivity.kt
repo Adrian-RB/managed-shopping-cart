@@ -17,6 +17,8 @@ class DiagnosticsActivity : Activity() {
     private val history get() = Diagnostics.get(this)
     private val exportRequest = 41
     private val clipboardLimit = 128 * 1024
+    private var severity: String? = null
+    private var component: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,7 +37,9 @@ class DiagnosticsActivity : Activity() {
                 setOnClickListener { action() }
             })
         }
-        addButton(R.string.copy_report) { copy() }
+        addButton(R.string.filter_diagnostics) { chooseFilter() }
+        addButton(R.string.copy_report) { copyReports(filtered()) }
+        addButton(R.string.copy_selected) { chooseReports() }
         addButton(R.string.export_report) { export() }
         addButton(R.string.clear_history) {
             AlertDialog.Builder(this).setMessage(R.string.clear_confirmation)
@@ -57,14 +61,18 @@ class DiagnosticsActivity : Activity() {
         refresh()
     }
 
-    private fun bundle(): String {
-        val reports = history.reports()
+    private fun filtered() = DiagnosticHistoryFilter.matching(history.reports(),severity,component)
+
+    private fun bundle(reports: List<String> = history.reports()): String {
         return if (reports.isEmpty()) getString(R.string.no_records)
         else reports.joinToString("\n\n---\n\n")
     }
     private fun refresh() {
         try {
-            val all = bundle()
+            val records = filtered()
+            val summary = getString(R.string.diagnostic_count,records.size) + "\n" +
+                DiagnosticHistoryFilter.counts(records).entries.joinToString("\n") { it.key + ": " + it.value }
+            val all = summary + "\n\n" + bundle(records)
             reportView.text = if (all.length <= clipboardLimit) all
             else all.take(clipboardLimit) + "\nDisplay truncated; export for complete available history."
         } catch (_: Exception) {
@@ -77,9 +85,10 @@ class DiagnosticsActivity : Activity() {
         AlertDialog.Builder(this).setMessage(code.description + "\n" + code.next)
             .setPositiveButton(android.R.string.ok, null).show()
     }
-    private fun copy() {
+    private fun copyReports(reports: List<String>) {
+        if (reports.isEmpty()) { message(R.string.no_records); return }
         try {
-            val all = bundle()
+            val all = bundle(reports)
             if (all.toByteArray(Charsets.UTF_8).size > clipboardLimit) {
                 AlertDialog.Builder(this).setMessage("History is too large to copy. Use Export diagnostics.")
                     .setPositiveButton(android.R.string.ok, null).show()
@@ -91,6 +100,41 @@ class DiagnosticsActivity : Activity() {
             message(R.string.copied)
         } catch (_: Exception) { failure(EventCode.COPY_FAILED) }
     }
+    private fun chooseFilter() {
+        AlertDialog.Builder(this).setTitle(R.string.filter_diagnostics)
+            .setItems(arrayOf(getString(R.string.filter_severity),getString(R.string.filter_component),getString(R.string.filter_reset))) { _, index ->
+                when (index) {
+                    0 -> selectField(true)
+                    1 -> selectField(false)
+                    else -> { severity = null; component = null; refresh() }
+                }
+            }.setNegativeButton(android.R.string.cancel,null).show()
+    }
+
+    private fun selectField(bySeverity: Boolean) {
+        val options = if (bySeverity) Severity.entries.map { it.label } else Component.entries.map { it.name }
+        val labels = listOf(getString(R.string.filter_all)) + options
+        AlertDialog.Builder(this).setTitle(if (bySeverity) R.string.filter_severity else R.string.filter_component)
+            .setItems(labels.toTypedArray()) { _, index ->
+                val choice = options.getOrNull(index - 1)
+                if (bySeverity) severity = choice else component = choice
+                refresh()
+            }.setNegativeButton(android.R.string.cancel,null).show()
+    }
+
+    private fun chooseReports() {
+        val records = filtered()
+        if (records.isEmpty()) { message(R.string.no_records); return }
+        val selected = BooleanArray(records.size)
+        AlertDialog.Builder(this).setTitle(R.string.copy_selected)
+            .setMultiChoiceItems(records.map(DiagnosticHistoryFilter::summary).toTypedArray(),selected) { _, i, checked ->
+                selected[i] = checked
+            }.setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(R.string.copy_selected) { _, _ ->
+                copyReports(records.filterIndexed { index, _ -> selected[index] })
+            }.show()
+    }
+
     @Suppress("DEPRECATION")
     private fun export() {
         try {

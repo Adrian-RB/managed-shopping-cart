@@ -22,8 +22,8 @@ internal object SheetConnection {
             metadata.optJSONObject("capabilities")?.optBoolean("canEdit", false) != true) {
             throw InvalidSheetException()
         }
-        val range = Uri.encode("Catalog")
-        val values = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range?valueRenderOption=UNFORMATTED_VALUE", 2 * 1024 * 1024)
+        val range = Uri.encode("'Catalog'")
+        val values = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range?valueRenderOption=FORMULA", 2 * 1024 * 1024)
         val header = values.optJSONArray("values")?.optJSONArray(0) ?: throw InvalidSheetException()
         if (header.length() !in 3..4) throw InvalidSheetException()
         val headers = (0 until header.length()).map { header.optString(it, "") }
@@ -39,13 +39,13 @@ internal object SheetConnection {
 
     fun writeQuantity(token: String, id: String, row: Int, quantity: Int) {
         require(SheetContract.selectedId(id) == id && row in 2..2001 && quantity >= 0)
-        val range = "Catalog!C$row"
+        val range = "'Catalog'!C$row"
         val body = JSONObject().put("range", range).put("majorDimension", "ROWS")
             .put("values", JSONArray().put(JSONArray().put(quantity))).toString().toByteArray(Charsets.UTF_8)
         val response = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id/values/${Uri.encode(range)}?valueInputOption=RAW&includeValuesInResponse=true&responseValueRenderOption=UNFORMATTED_VALUE", body = body)
         val returned = response.optJSONObject("updatedData")?.optJSONArray("values")?.optJSONArray(0)?.opt(0)
         if (response.optString("spreadsheetId") != id || response.optInt("updatedCells") != 1 ||
-            response.optString("updatedRange") !in setOf(range, "'Catalog'!C$row", "$range:C$row", "'Catalog'!C$row:C$row") || returned == null ||
+            response.optString("updatedRange") !in setOf(range, "Catalog!C$row", "$range:C$row", "Catalog!C$row:C$row") || returned == null ||
             CatalogParser.quantity(returned) != quantity) throw InvalidSheetException()
     }
 
