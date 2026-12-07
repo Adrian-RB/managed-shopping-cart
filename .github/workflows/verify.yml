@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   authorize:
-    if: github.ref == 'refs/heads/chat/v01-dev-build' && github.actor_id == '103681480' && github.run_attempt == '1'
+    if: github.ref == 'refs/heads/chat/v01b-dev-build' && github.actor_id == '103681480' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -36,8 +36,8 @@ jobs:
           import json, os, re, urllib.request
           e = os.environ
           repo = "Adrian-RB/managed-shopping-cart"
-          source = "50b24019d612068a26e8e00574d3f2831c5884ad"
-          branch = "chat/v01-dev-build"
+          source = "a21acb91e39ef2eccdd649159ae00040a719a052"
+          branch = "chat/v01b-dev-build"
           main = "0add2210418489d559ee2d410ef6fa33e770345b"
           trust = e["GITHUB_WORKFLOW_SHA"]
           def get(path):
@@ -51,21 +51,21 @@ jobs:
           assert e["SOURCE"] == source and re.fullmatch(r"[1-9][0-9]{0,19}",e["APPROVAL"])
           assert get("/git/ref/heads/"+branch)["object"]["sha"] == trust
           assert get("/git/ref/heads/main")["object"]["sha"] == main
-          assert get("/git/ref/heads/chat/v01-wp04-quantity")["object"]["sha"] == source
+          assert get("/git/ref/heads/chat/v01b-catalog-schema")["object"]["sha"] == source
           c = get("/issues/comments/"+e["APPROVAL"])
           assert str(c["id"]) == e["APPROVAL"] and c["user"]["id"] == 103681480
           assert c["author_association"] == "OWNER" and c["created_at"] == c["updated_at"]
           assert (c.get("performed_via_github_app") or {}).get("id") in (None,1144995)
           assert c["issue_url"] == "https://api.github.com/repos/"+repo+"/issues/1"
           lines = c["body"].splitlines()
-          assert lines[0] == "MSC_APPROVED_BUILD "+source+" "+trust+" 47754200011"
+          assert lines[0] == "MSC_APPROVED_BUILD "+source+" "+trust+" 47771477504"
           assert len(lines) == 2 and lines[1].startswith("Owner authorization: ")
-          v = get("/actions/runs/47754200011")
+          v = get("/actions/runs/47771477504")
           assert v["conclusion"] == "success" and v["status"] == "completed" and v["head_sha"] == main
-          assert v["display_title"] == "MSC verification request 7472442067"
-          prior = get("/issues/comments/7472442067")
+          assert v["display_title"] == "MSC verification request 7474936117"
+          prior = get("/issues/comments/7474936117")
           assert prior["body"].startswith("MSC_VERIFY_V1 execute "+source+" ")
-          runs = get("/actions/workflows/verify.yml/runs?branch=chat%2Fv01-dev-build&event=workflow_dispatch&per_page=100")
+          runs = get("/actions/workflows/verify.yml/runs?branch=chat%2Fv01b-dev-build&event=workflow_dispatch&per_page=100")
           assert runs["total_count"] <= 100
           assert not any(x["head_sha"] == trust and x["id"] < int(e["GITHUB_RUN_ID"]) for x in runs["workflow_runs"])
           with open(e["GITHUB_OUTPUT"],"a") as out: out.write("source="+source+"\n")
@@ -86,7 +86,7 @@ jobs:
       - name: Verify exact clean source
         run: |
           set -euo pipefail
-          test "$SOURCE_SHA" = "50b24019d612068a26e8e00574d3f2831c5884ad"
+          test "$SOURCE_SHA" = "a21acb91e39ef2eccdd649159ae00040a719a052"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git status --porcelain)"
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
@@ -162,7 +162,7 @@ jobs:
           grep -Fxi 'Signer #1 certificate SHA-1 digest: 4d0fcf4ddecd676bd3899149b1bee477f8e15327' dist/CERTIFICATE.txt
           test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' dist/CERTIFICATE.txt)" = 1
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > dist/APK-METADATA.txt
-          grep -F "package: name='com.managedshoppingcart.app.dev' versionCode='1' versionName='0.0.1-dev'" dist/APK-METADATA.txt
+          grep -F "package: name='com.managedshoppingcart.app.dev' versionCode='2' versionName='0.0.2-dev'" dist/APK-METADATA.txt
           grep -Fx "sdkVersion:'26'" dist/APK-METADATA.txt
           grep -Fx "targetSdkVersion:'35'" dist/APK-METADATA.txt
           grep -Fx "application-label:'My Groceries'" dist/APK-METADATA.txt
@@ -180,7 +180,7 @@ jobs:
       - name: Upload owner-authorized DEV artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: managed-shopping-cart-dev-0.0.1
+          name: managed-shopping-cart-dev-0.0.2
           path: dist/
           if-no-files-found: error
           retention-days: 14
@@ -191,7 +191,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: managed-shopping-cart-dev-0.0.1
+          name: managed-shopping-cart-dev-0.0.2
           path: dist
       - name: Confirm exact tested bytes
         env:
@@ -204,10 +204,21 @@ jobs:
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
+          if [[ -c /dev/kvm ]]; then
+            ls -l /dev/kvm
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+              # Only the disposable GitHub runner, never a persistent host.
+              sudo chmod 0666 /dev/kvm
+            fi
+            ls -l /dev/kvm
+          else
+            echo "::warning::KVM device unavailable; pinned emulator action will use its supported auto fallback."
+          fi
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+            echo "KVM access confirmed."
+          else
+            echo "::warning::Hardware acceleration not confirmed. Emulator action will detect actual availability."
+          fi
       - name: Prepare trusted synthetic smoke script
         shell: bash
         run: |
@@ -265,7 +276,8 @@ jobs:
           cores: 2
           ram-size: 2048M
           disk-size: 4G
-          emulator-boot-timeout: 240
+          emulator-boot-timeout: 600
+          disable-linux-hw-accel: auto
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader -noaudio -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none
           script: bash "$RUNNER_TEMP/msc-smoke.sh"
