@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.TextView
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
@@ -23,6 +24,10 @@ class MainActivity : Activity() {
     private var busy = false
     private var awaitingPicker = false
     private var foreground = false
+    private lateinit var images: CatalogImages
+    private lateinit var adapter: CatalogAdapter
+    private lateinit var list: ListView
+    private var snapshot: CatalogSnapshot? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,6 +61,10 @@ class MainActivity : Activity() {
             minHeight = dp(56)
             setOnClickListener { startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java)) }
         })
+        images = CatalogImages(this)
+        adapter = CatalogAdapter(this, images)
+        list = ListView(this).apply { adapter = this@MainActivity.adapter }
+        layout.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(layout)
         applySystemInsets(layout)
     }
@@ -78,6 +87,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         worker.shutdownNow()
+        images.close()
         super.onDestroy()
     }
 
@@ -88,6 +98,7 @@ class MainActivity : Activity() {
         busy = true
         connect.isEnabled = false
         status.setText(R.string.connection_checking)
+        snapshot?.let { adapter.submit(it, false) }
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope(SheetContract.SCOPE)))
             .setOptOutIncludingGrantedScopes(true)
@@ -157,26 +168,35 @@ class MainActivity : Activity() {
         val started = SystemClock.elapsedRealtime()
         val correlation = UUID.randomUUID()
         worker.execute {
-            val outcome = try {
-                SheetConnection.validate(token, id)
-                null
-            } catch (e: Exception) { e }
+            val outcome = runCatching { SheetConnection.load(token, id) }
             val elapsed = SystemClock.elapsedRealtime() - started
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
-                if (outcome == null) {
+                val loaded = outcome.getOrNull()
+                if (loaded != null) {
                     if (pick && !prefs.edit().putString("file_id", id).commit()) {
                         finishFailure(EventCode.LOAD_FAILED, R.string.connection_storage, correlation, elapsed)
                     } else {
                         Diagnostics.get(this).record(DiagnosticEvent(EventCode.SHEET_CONNECTED,
                             correlation = correlation, remote = Outcome.COMMITTED, durationMs = elapsed))
-                        finishStatus(R.string.connection_ready)
+                        val position = if (pick) 0 else list.firstVisiblePosition
+                        val offset = if (pick) 0 else list.getChildAt(0)?.top ?: 0
+                        snapshot = loaded
+                        images.refresh()
+                        adapter.submit(loaded, true)
+                        list.setSelectionFromTop(position, offset)
+                        if (loaded.rejected > 0 || loaded.rejectedImages > 0) {
+                            Diagnostics.get(this).record(DiagnosticEvent(EventCode.CATALOG_INVALID, correlation = correlation))
+                            finishStatus(R.string.catalog_partial)
+                            status.text = getString(R.string.catalog_partial_counts, loaded.rejected, loaded.rejectedImages)
+                        } else finishStatus(if (loaded.products.isEmpty()) R.string.catalog_empty else R.string.catalog_ready)
                     }
                 } else {
-                    val invalid = outcome is InvalidSheetException
+                    val error = outcome.exceptionOrNull()
+                    val invalid = error is InvalidSheetException
                     finishFailure(if (invalid) EventCode.SHEET_INVALID else EventCode.LOAD_FAILED,
                         if (invalid) R.string.connection_invalid else R.string.connection_failed,
-                        correlation, elapsed, (outcome as? SheetAccessException)?.status)
+                        correlation, elapsed, (error as? SheetAccessException)?.status)
                 }
             }
         }
@@ -187,7 +207,9 @@ class MainActivity : Activity() {
         Diagnostics.get(this).record(DiagnosticEvent(code, correlation = correlation,
             local = Outcome.PRESERVED, remote = Outcome.FAILED, retry = Retry.SAFE,
             durationMs = duration, httpStatus = httpStatus))
+        snapshot?.let { adapter.submit(it, false) }
         finishStatus(message)
+        if (snapshot != null) status.text = getString(R.string.catalog_stale, getString(message))
     }
 
     private fun finishStatus(message: Int) {

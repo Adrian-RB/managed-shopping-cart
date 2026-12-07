@@ -20,4 +20,10 @@
     <string name="connection_failed">Spreadsheet access could not be confirmed. Ask your caregiver to reconnect or check the Internet connection.</string>
     <string name="connection_invalid">Choose an editable spreadsheet with the Catalog tab and required headers.</string>
     <string name="connection_storage">The connection could not be saved on this phone. Please try again.</string>
+    <string name="catalog_quantity">Quantity: %1$d</string>
+    <string name="catalog_ready">Grocery list loaded</string>
+    <string name="catalog_empty">No groceries in the spreadsheet.</string>
+    <string name="catalog_partial">Some entries need attention.</string>
+    <string name="catalog_partial_counts">Some entries need attention. Invalid rows: %1$d. Unavailable image links: %2$d.</string>
+    <string name="catalog_stale">%1$s Last loaded list shown; not current.</string>
 </resources>

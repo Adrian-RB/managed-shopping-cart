@@ -33,6 +33,8 @@ internal enum class EventCode(
         "Load the current spreadsheet.", "Fresh data was not confirmed.", "Check the connection and reopen the app."),
     UPDATE_UNKNOWN(Component.SHEETS, Operation.UPDATE, Severity.ERROR, "The quantity change could not be confirmed.",
         "Save the requested quantity.", "Remote outcome is unknown.", "Reload the current quantity before trying again."),
+    CATALOG_INVALID(Component.CATALOG, Operation.LOAD, Severity.WARN, "Some catalog entries or images were rejected.",
+        "Load valid unique products.", "Invalid or duplicate entries omitted; unavailable images use placeholders.", "Ask your caregiver to check the Catalog tab."),
     IMAGE_FAILED(Component.IMAGE, Operation.FETCH_IMAGE, Severity.WARN, "A product photograph could not be loaded.",
         "Display the product photograph.", "Photograph unavailable.", "The product name remains available."),
     COPY_FAILED(Component.SUPPORT, Operation.COPY, Severity.ERROR, "Diagnostics could not be copied.",
