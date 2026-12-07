@@ -1,5 +1,5 @@
-name: Managed Shopping Cart — exact-source DEV APK
-run-name: MSC DEV build ${{ inputs.source_sha }}
+name: Managed Shopping Cart — exact-byte emulator retry
+run-name: MSC DEV smoke retry ${{ inputs.source_sha }}
 on:
   workflow_dispatch:
     inputs:
@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   authorize:
-    if: github.ref == 'refs/heads/chat/v01-dev-build' && github.actor_id == '103681480' && github.run_attempt == '1'
+    if: github.ref == 'refs/heads/chat/v01-dev-smoke' && github.actor_id == '103681480' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -37,7 +37,7 @@ jobs:
           e = os.environ
           repo = "Adrian-RB/managed-shopping-cart"
           source = "50b24019d612068a26e8e00574d3f2831c5884ad"
-          branch = "chat/v01-dev-build"
+          branch = "chat/v01-dev-smoke"
           main = "0add2210418489d559ee2d410ef6fa33e770345b"
           trust = e["GITHUB_WORKFLOW_SHA"]
           def get(path):
@@ -58,134 +58,33 @@ jobs:
           assert (c.get("performed_via_github_app") or {}).get("id") in (None,1144995)
           assert c["issue_url"] == "https://api.github.com/repos/"+repo+"/issues/1"
           lines = c["body"].splitlines()
-          assert lines[0] == "MSC_APPROVED_BUILD "+source+" "+trust+" 47754200011"
+          assert lines[0] == "MSC_APPROVED_SMOKE "+source+" "+trust+" 47755544062 16031811957"
           assert len(lines) == 2 and lines[1].startswith("Owner authorization: ")
           v = get("/actions/runs/47754200011")
           assert v["conclusion"] == "success" and v["status"] == "completed" and v["head_sha"] == main
           assert v["display_title"] == "MSC verification request 7472442067"
           prior = get("/issues/comments/7472442067")
           assert prior["body"].startswith("MSC_VERIFY_V1 execute "+source+" ")
-          runs = get("/actions/workflows/verify.yml/runs?branch=chat%2Fv01-dev-build&event=workflow_dispatch&per_page=100")
+          build = get("/actions/runs/47755544062")
+          assert build["status"] == "completed" and build["conclusion"] == "failure"
+          assert build["head_sha"] == "304e877e06787db20e415c553df6b3ae3b11d66e"
+          jobs = get("/actions/runs/47755544062/jobs")["jobs"]
+          assert any(j["id"] == 146418003122 and j["conclusion"] == "success" for j in jobs)
+          assert any(j["id"] == 146418690087 and j["conclusion"] == "failure" for j in jobs)
+          artifact = get("/actions/artifacts/16031811957")
+          assert artifact["workflow_run"]["id"] == 47755544062 and not artifact["expired"]
+          assert artifact["digest"] == "sha256:bb705424e7dc0cf2c79ba471d55ad712a4d2a472f30acb596060632c8caf251a"
+          runs = get("/actions/workflows/verify.yml/runs?branch=chat%2Fv01-dev-smoke&event=workflow_dispatch&per_page=100")
           assert runs["total_count"] <= 100
           assert not any(x["head_sha"] == trust and x["id"] < int(e["GITHUB_RUN_ID"]) for x in runs["workflow_runs"])
           with open(e["GITHUB_OUTPUT"],"a") as out: out.write("source="+source+"\n")
-          print("Exact source, workflow, authorization and V1 confirmed; one DEV build.")
+          print("Exact source, workflow, authorization and prior artifact confirmed; emulator retry only.")
           PY
-  build:
-    needs: authorize
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      SOURCE_SHA: ${{ needs.authorize.outputs.source }}
-    steps:
-      - name: Checkout exact reviewed application
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ needs.authorize.outputs.source }}
-          persist-credentials: false
-      - name: Verify exact clean source
-        run: |
-          set -euo pipefail
-          test "$SOURCE_SHA" = "50b24019d612068a26e8e00574d3f2831c5884ad"
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          test -z "$(git status --porcelain)"
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Pinned toolchain
-        run: |
-          set -euo pipefail
-          zip="$RUNNER_TEMP/gradle-8.11.1-bin.zip"
-          curl --fail --silent --show-error --location --proto '=https' --retry 1 --retry-delay 5 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$zip"
-          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $zip" | sha256sum --check
-          unzip -q "$zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
-          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
-      - name: Assemble exact DEV APK with registered signing identity
-        env:
-          DEV_KEYSTORE_BASE64: ${{ secrets.DEV_KEYSTORE_BASE64 }}
-          DEV_KEYSTORE_PASSWORD: ${{ secrets.DEV_KEYSTORE_PASSWORD }}
-          DEV_KEY_ALIAS: ${{ secrets.DEV_KEY_ALIAS }}
-          DEV_KEY_PASSWORD: ${{ secrets.DEV_KEY_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          keydir="$(mktemp -d "$RUNNER_TEMP/msc-sign.XXXXXXXX")"
-          trap 'rm -f "$keydir/dev.p12"; rmdir "$keydir"' EXIT
-          test -n "$DEV_KEYSTORE_BASE64" && test -n "$DEV_KEYSTORE_PASSWORD" && test -n "$DEV_KEY_PASSWORD"
-          test "$DEV_KEY_ALIAS" = dev
-          export DEV_KEYSTORE_PATH="$keydir/dev.p12"
-          printf '%s' "$DEV_KEYSTORE_BASE64" | base64 --decode > "$DEV_KEYSTORE_PATH"
-          unset DEV_KEYSTORE_BASE64
-          args=(--no-daemon --no-configuration-cache --no-build-cache --console=plain "-PsourceRevision=$SOURCE_SHA" :app:assembleDebug)
-          gradle "${args[@]}" --dry-run | tee "$RUNNER_TEMP/build-plan.log"
-          sed -nE 's/^(:[^ ]+) SKIPPED$/\1/p' "$RUNNER_TEMP/build-plan.log" > "$RUNNER_TEMP/build-tasks.txt"
-          grep -Fxq ':app:assembleDebug' "$RUNNER_TEMP/build-tasks.txt"
-          grep -Fxq ':app:packageDebug' "$RUNNER_TEMP/build-tasks.txt"
-          # Fail closed for another project, variant, instrumentation, publication, or custom tasks.
-          python3 - "$RUNNER_TEMP/build-tasks.txt" <<'PY'
-          import sys
-          allowed = set("""checkKotlinGradlePluginConfigurationErrors preBuild preDebugBuild mergeDebugNativeDebugMetadata
-          checkDebugAarMetadata generateDebugResValues mapDebugSourceSetPaths generateDebugResources mergeDebugResources
-          packageDebugResources parseDebugLocalResources createDebugCompatibleScreenManifests extractDeepLinksDebug
-          processDebugMainManifest processDebugManifest processDebugManifestForPackage processDebugResources
-          generateDebugBuildConfig compileDebugKotlin javaPreCompileDebug compileDebugJavaWithJavac
-          mergeDebugShaders compileDebugShaders generateDebugAssets mergeDebugAssets compressDebugAssets
-          desugarDebugFileDependencies checkDebugDuplicateClasses mergeExtDexDebug mergeLibDexDebug dexBuilderDebug
-          mergeProjectDexDebug mergeDebugGlobalSynthetics processDebugJavaRes mergeDebugJavaResource
-          mergeDebugJniLibFolders mergeDebugNativeLibs stripDebugDebugSymbols validateSigningDebug
-          writeDebugAppMetadata writeDebugSigningConfigVersions packageDebug createDebugApkListingFileRedirect assembleDebug
-          collectDebugDependencies sdkDebugDependencyData mergeDebugArtProfile mergeDebugStartupProfile
-          mergeDebugDex mergeDebugResourcesForPackage""".split())
-          tasks = open(sys.argv[1]).read().splitlines()
-          for t in tasks:
-              if not t.startswith(":app:") or t[5:] not in allowed:
-                  raise SystemExit("Unreviewed build task: "+t)
-          print("Authorized DEV-only packaging graph checked.")
-          PY
-          sha256sum "$RUNNER_TEMP/build-tasks.txt"
-          gradle "${args[@]}"
-      - name: Verify signed APK and stage only public deliverables
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          test -s "$apk"
-          mkdir -p dist
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" > dist/CERTIFICATE.txt
-          grep -Fxi 'Signer #1 certificate SHA-256 digest: 42fe1f91c1910dfc0973c71f1b22cfcf20c0bf67d122490ae4aef14f2bcd9555' dist/CERTIFICATE.txt
-          grep -Fxi 'Signer #1 certificate SHA-1 digest: 4d0fcf4ddecd676bd3899149b1bee477f8e15327' dist/CERTIFICATE.txt
-          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' dist/CERTIFICATE.txt)" = 1
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > dist/APK-METADATA.txt
-          grep -F "package: name='com.managedshoppingcart.app.dev' versionCode='1' versionName='0.0.1-dev'" dist/APK-METADATA.txt
-          grep -Fx "sdkVersion:'26'" dist/APK-METADATA.txt
-          grep -Fx "targetSdkVersion:'35'" dist/APK-METADATA.txt
-          grep -Fx "application-label:'My Groceries'" dist/APK-METADATA.txt
-          python3 - "$apk" "$SOURCE_SHA" <<'PY'
-          import sys,zipfile,re
-          with zipfile.ZipFile(sys.argv[1]) as z:
-              assert any(sys.argv[2].encode() in z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex",n))
-          print("Embedded exact source revision verified.")
-          PY
-          cp "$apk" dist/managed-shopping-cart-dev.apk
-          printf '%s\n' "$SOURCE_SHA" > dist/SOURCE-COMMIT.txt
-          (cd dist && sha256sum managed-shopping-cart-dev.apk > SHA256SUMS.txt)
-          cat dist/SHA256SUMS.txt
-          echo "Signed DEV package and source identity verified." >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload owner-authorized DEV artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: managed-shopping-cart-dev-0.0.1
-          path: dist/
-          if-no-files-found: error
-          retention-days: 14
   emulator:
-    needs: [authorize, build]
+    needs: authorize
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -193,6 +92,8 @@ jobs:
         with:
           name: managed-shopping-cart-dev-0.0.1
           path: dist
+          run-id: 47755544062
+          github-token: ${{ github.token }}
       - name: Confirm exact tested bytes
         env:
           SOURCE_SHA: ${{ needs.authorize.outputs.source }}
@@ -200,14 +101,26 @@ jobs:
           set -euo pipefail
           test "$(cat dist/SOURCE-COMMIT.txt)" = "$SOURCE_SHA"
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          echo "4bad16cbfd4b5366c21da073c08a4fdfb1bb2af78efaead94222587ee378cb60  dist/managed-shopping-cart-dev.apk" | sha256sum -c
       - name: Enable KVM on disposable hosted runner
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
+          if [[ -c /dev/kvm ]]; then
+            ls -l /dev/kvm
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+              # Only the disposable GitHub runner, never a persistent host.
+              sudo chmod 0666 /dev/kvm
+            fi
+            ls -l /dev/kvm
+          else
+            echo "::warning::KVM device unavailable; pinned emulator action will use its supported auto fallback."
+          fi
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+            echo "KVM access confirmed."
+          else
+            echo "::warning::Hardware acceleration not confirmed. Emulator action will detect actual availability."
+          fi
       - name: Prepare trusted synthetic smoke script
         shell: bash
         run: |
@@ -240,6 +153,7 @@ jobs:
           PY
           )
             adb shell input tap "$x" "$y"
+            sleep 1
           }
           dump
           grep -Fqi 'My Groceries' "$RUNNER_TEMP/msc-ui.xml"
@@ -265,7 +179,8 @@ jobs:
           cores: 2
           ram-size: 2048M
           disk-size: 4G
-          emulator-boot-timeout: 240
+          emulator-boot-timeout: 600
+          disable-linux-hw-accel: auto
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader -noaudio -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none
           script: bash "$RUNNER_TEMP/msc-smoke.sh"
