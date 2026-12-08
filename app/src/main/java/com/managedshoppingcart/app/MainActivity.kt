@@ -61,7 +61,9 @@ class MainActivity : Activity() {
     private var otherAdd: Button? = null
     private var otherClear: Button? = null
     private var otherMessage: TextView? = null
-    private var otherList: LinearLayout? = null
+    private var otherList: ListView? = null
+    private var otherRowsAdapter: ArrayAdapter<String>? = null
+    private var renderedOtherRows: List<String>? = null
     private var submittingRequest: ItemRequest? = null
     private var warning = false
     private var statusMessage = R.string.connection_needed
@@ -557,6 +559,7 @@ class MainActivity : Activity() {
         val sync=if(lastSync>0) DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(lastSync))
             else getString(R.string.sync_never)
         panel.addView(TextView(this).apply { text=getString(R.string.sync_detail,sync); textSize=18f })
+        panel.addView(TextView(this).apply { text= snapshot?.let { getString(R.string.request_summary,it.totalRequested()) } ?: getString(R.string.request_summary_unknown); textSize=18f })
         val dialog=AlertDialog.Builder(this).setTitle(R.string.settings_title)
             .setView(ScrollView(this).apply { addView(panel) }).setPositiveButton(R.string.back_to_groceries,null).create()
         fun option(label: Int,action: () -> Unit) {
@@ -614,9 +617,17 @@ class MainActivity : Activity() {
         otherMessage=message
         panel.addView(message)
         panel.addView(TextView(this).apply { text=getString(R.string.pending_title); textSize=22f })
-        val rows=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        val rowAdapter=object : ArrayAdapter<String>(this,android.R.layout.simple_list_item_1, mutableListOf<String>()) {
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                super.getView(position,convertView,parent).apply {
+                    if(this is TextView) { textSize=22f; minHeight=dp(68); setPadding(dp(8),dp(12),dp(8),dp(12)) }
+                }
+        }
+        otherRowsAdapter=rowAdapter
+        renderedOtherRows=null
+        val rows=ListView(this).apply { adapter=rowAdapter }
         otherList=rows
-        panel.addView(ScrollView(this).apply { addView(rows) },LinearLayout.LayoutParams(-1,0,1f))
+        panel.addView(rows,LinearLayout.LayoutParams(-1,0,1f))
         entry.watch {
             if(!busy && !hasPendingRequest()) { prefs.edit().putString("request_draft",it).apply(); requestControls() }
         }
@@ -624,18 +635,20 @@ class MainActivity : Activity() {
         dialog.setOnDismissListener {
             hideKeyboard(entry)
             otherDialog=null; otherEntry=null; otherAdd=null; otherClear=null; otherMessage=null; otherList=null
+            otherRowsAdapter=null; renderedOtherRows=null
         }
         dialog.setContentView(panel)
         dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
             android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         dialog.show()
         dialog.window?.setLayout(-1,-1)
+        applySystemInsets(panel)
         panel.requestFocus()
         requestControls()
     }
 
     private fun renderOtherItems() {
-        val list=otherList ?: return
+        val adapter=otherRowsAdapter ?: return
         val rows=OtherItemsState.rows(requests,submittingRequest ?: pendingRequest(),submittingRequest!=null)
         otherMessage?.text=getString(when {
             submittingRequest!=null -> R.string.request_saving
@@ -647,21 +660,21 @@ class MainActivity : Activity() {
             statusMessage==R.string.request_saved -> R.string.request_saved
             else -> R.string.other_prompt
         })
-        list.removeAllViews()
-        if(rows.isEmpty()) list.addView(TextView(this).apply {
-            text=getString(if(requestReadable) R.string.no_pending_items else R.string.other_list_unavailable)
-            textSize=20f; setPadding(dp(4),dp(12),dp(4),dp(12))
-        })
-        rows.forEach { row ->
-            list.addView(TextView(this).apply { text=row.item; textSize=24f; setPadding(dp(4),dp(12),dp(4),0) })
-            list.addView(TextView(this).apply {
-                text=getString(when(row.state) {
-                    OtherItemStatus.SAVING -> R.string.other_saving
-                    OtherItemStatus.UNKNOWN -> R.string.other_unknown
-                    OtherItemStatus.REQUESTED -> R.string.other_requested
-                }); textSize=18f; setPadding(dp(4),0,dp(4),dp(12))
+        val labels=rows.map { row ->
+            val state=getString(when(row.state) {
+                OtherItemStatus.SAVING -> R.string.other_saving
+                OtherItemStatus.UNKNOWN -> R.string.other_unknown
+                OtherItemStatus.REQUESTED -> R.string.other_requested
             })
-            list.addView(View(this).apply { setBackgroundColor(Color.GRAY) },LinearLayout.LayoutParams(-1,dp(1)))
+            row.item + "\n" + state
+        }.ifEmpty { listOf(getString(if(requestReadable) R.string.no_pending_items else R.string.other_list_unavailable)) }
+        if(renderedOtherRows!=labels) {
+            renderedOtherRows=labels
+            adapter.setNotifyOnChange(false)
+            adapter.clear()
+            adapter.addAll(labels)
+            adapter.notifyDataSetChanged()
+            if(submittingRequest!=null) otherList?.setSelection(0)
         }
     }
 
@@ -806,7 +819,7 @@ class MainActivity : Activity() {
             filter.frequency?.let { frequencies.indexOf(it) + 1 } ?: 0)
         val requested = CheckBox(this).apply {
             text = getString(R.string.requested_only)
-            textSize = 18f
+            textSize = 20f
             minHeight = dp(48)
             isChecked = filter.requestedOnly
         }
@@ -819,18 +832,24 @@ class MainActivity : Activity() {
             snapshot?.let { submitCatalog(it, fresh, fresh && !busy) }
             list.setSelection(0)
         }
-        val scroll = ScrollView(this).apply { addView(panel) }
-        AlertDialog.Builder(this).setTitle(R.string.sort_filter_title).setView(scroll)
-            .setPositiveButton(R.string.apply_filters) { _, _ ->
+        val scroll=ScrollView(this).apply { addView(panel) }
+        val dialog=AlertDialog.Builder(this).setTitle(R.string.sort_filter_title).setView(scroll).create()
+        panel.addView(button(R.string.apply_filters,56).apply {
+            setOnClickListener {
                 applySelection(CatalogFilter(
                     categories.getOrNull(category.selectedItemPosition - 1),
                     frequencies.getOrNull(frequency.selectedItemPosition - 1),
                     filter.query, requested.isChecked,
                     CatalogSort.entries[sort.selectedItemPosition.coerceIn(0, CatalogSort.entries.lastIndex)]
                 ))
+                dialog.dismiss()
             }
-            .setNeutralButton(R.string.filter_reset) { _, _ -> applySelection(filter.clearRestrictions()) }
-            .setNegativeButton(android.R.string.cancel, null).show()
+        })
+        panel.addView(button(R.string.filter_reset,56).apply {
+            setOnClickListener { applySelection(filter.clearRestrictions()); dialog.dismiss() }
+        })
+        panel.addView(button(android.R.string.cancel,56).apply { setOnClickListener { dialog.dismiss() } })
+        dialog.show()
     }
 
     companion object {
