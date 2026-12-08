@@ -57,7 +57,9 @@ internal object CatalogParser {
 
     fun parse(rows: List<List<Any?>>): CatalogSnapshot {
         require(rows.isNotEmpty() && SheetContract.validHeaders(rows.first().map { it as? String ?: "" }))
-        val modern = SheetContract.modernHeaders(rows.first().map { it as? String ?: "" })
+        val headers = rows.first().map { it as? String ?: "" }
+        val modern = SheetContract.modernHeaders(headers)
+        val identified = headers == SheetContract.identityHeaders
         val candidates = mutableListOf<ProductRow>()
         val counts = mutableMapOf<String, Int>()
         var rejected = 0
@@ -65,7 +67,8 @@ internal object CatalogParser {
         rows.drop(1).forEachIndexed { index, cells ->
             if (cells.all { it == null || it is String && it.isBlank() }) return@forEachIndexed
             val name = (cells.getOrNull(0) as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 512 }
-            val key = (cells.getOrNull(if (modern) 3 else 1) as? String)?.let {
+            val key = if (identified) ProductIdentity.key(cells.getOrNull(7))
+            else (cells.getOrNull(if (modern) 3 else 1) as? String)?.let {
                 if (modern) retailerKey(it) else productKey(it)
             }
             if (key != null) counts[key] = (counts[key] ?: 0) + 1

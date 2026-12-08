@@ -9,7 +9,8 @@ internal object SheetContract {
 
     val catalogHeaders = listOf("Product Name", "Product Category", "Quantity", "Product URL", "Image URL", "Delivery")
     val frequencyHeaders = catalogHeaders + "Purchase Frequency"
-    fun modernHeaders(headers: List<String>): Boolean = headers == catalogHeaders || headers == frequencyHeaders
+    val identityHeaders = frequencyHeaders + "Product ID"
+    fun modernHeaders(headers: List<String>): Boolean = headers == catalogHeaders || headers == frequencyHeaders || headers == identityHeaders
     fun validHeaders(headers: List<String>): Boolean =
         modernHeaders(headers) ||
             (headers.take(3) == listOf("Product name", "Walmart URL", "Quantity") &&

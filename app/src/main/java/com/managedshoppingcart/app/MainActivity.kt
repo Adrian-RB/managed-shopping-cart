@@ -45,6 +45,26 @@ class MainActivity : Activity() {
     private lateinit var summary: TextView
     private var filter = CatalogFilter()
     private var lastSync = 0L
+    private lateinit var addItem: Button
+    private lateinit var pendingItems: Button
+    private var requests: List<ItemRequest> = emptyList()
+    private var requestReadable = false
+    private var deliveryConfigured: Boolean? = null
+    private fun hasPendingRequest() = prefs.contains("pending_request_id")
+    private fun pendingRequest(): ItemRequest? {
+        val id = prefs.getString("pending_request_id", null) ?: return null
+        val date = prefs.getString("pending_request_date", null) ?: return null
+        val item = prefs.getString("request_draft", null) ?: return null
+        return ItemRequest(id,date,item)
+    }
+    private fun clearRequest(): Boolean = prefs.edit().remove("pending_request_id")
+        .remove("pending_request_date").remove("request_draft").commit()
+    private fun requestControls() {
+        if (!::addItem.isInitialized) return
+        addItem.isEnabled = !busy && fresh && requestReadable
+        pendingItems.isEnabled = !busy && fresh && requestReadable
+        pendingItems.text = getString(R.string.pending_items, requests.count { it.status == "Pending" })
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,11 +94,17 @@ class MainActivity : Activity() {
             isEnabled = !busy
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity).setTitle(R.string.caregiver)
-                    .setItems(arrayOf(getString(R.string.change_sheet),getString(R.string.diagnostics),getString(R.string.reload_list))) { _, choice ->
+                    .setItems(arrayOf(getString(R.string.change_sheet),getString(R.string.diagnostics),getString(R.string.reload_list),getString(R.string.delivery_settings))) { _, choice ->
                         when (choice) {
                             0 -> authorize(true)
                             1 -> startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java))
                             2 -> if (savedId() != null) authorize(false)
+                            3 -> AlertDialog.Builder(this@MainActivity).setTitle(R.string.delivery_settings)
+                                .setMessage(when(deliveryConfigured) {
+                                    true -> R.string.delivery_configured
+                                    false -> R.string.delivery_not_configured
+                                    null -> R.string.delivery_settings_unknown
+                                }).setPositiveButton(android.R.string.ok,null).show()
                         }
                     }.setNegativeButton(android.R.string.cancel,null).show()
             }
@@ -100,6 +126,26 @@ class MainActivity : Activity() {
             isEnabled = false
             setOnClickListener { showFilters() }
         }
+        val requestBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        addItem = Button(this).apply {
+            text = getString(R.string.add_item)
+            textSize = 18f
+            minHeight = dp(56)
+            isAllCaps = false
+            isEnabled = false
+            setOnClickListener { showRequestDialog() }
+        }
+        pendingItems = Button(this).apply {
+            text = getString(R.string.pending_items,0)
+            textSize = 18f
+            minHeight = dp(56)
+            isAllCaps = false
+            isEnabled = false
+            setOnClickListener { showPendingRequests() }
+        }
+        requestBar.addView(addItem,LinearLayout.LayoutParams(0,-2,1f))
+        requestBar.addView(pendingItems,LinearLayout.LayoutParams(0,-2,1f))
+        layout.addView(requestBar)
         layout.addView(filtersButton)
         summary = TextView(this).apply {
             textSize = 16f
@@ -132,6 +178,7 @@ class MainActivity : Activity() {
         foreground = false
         accessToken = null
         fresh = false
+        requestControls()
         if (::adapter.isInitialized) snapshot?.let { submitCatalog(it, false) }
         super.onPause()
     }
@@ -150,8 +197,8 @@ class MainActivity : Activity() {
 
     private fun authorize(pick: Boolean) {
         if (busy || !foreground) return
-        if (pick && prefs.getBoolean("pending_write",false)) {
-            status.setText(R.string.update_unknown)
+        if (pick && (prefs.getBoolean("pending_write",false) || hasPendingRequest())) {
+            status.setText(if (hasPendingRequest()) R.string.request_unknown else R.string.update_unknown)
             retry.visibility = View.VISIBLE
             return
         }
@@ -160,6 +207,7 @@ class MainActivity : Activity() {
         accessToken = null
         connect.isEnabled = false
         filtersButton.isEnabled = false
+        requestControls()
         retry.visibility = View.GONE
         status.setText(R.string.connection_checking)
         snapshot?.let { submitCatalog(it, false) }
@@ -234,6 +282,8 @@ class MainActivity : Activity() {
         val correlation = UUID.randomUUID()
         worker.execute {
             val outcome = runCatching { SheetConnection.load(token, id) }
+            val requestOutcome = if (outcome.isSuccess) runCatching { SheetConnection.loadRequests(token,id) } else null
+            val settingOutcome = if (outcome.isSuccess) runCatching { SheetConnection.settingsConfigured(token,id) } else null
             val elapsed = SystemClock.elapsedRealtime() - started
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
@@ -251,6 +301,21 @@ class MainActivity : Activity() {
                         activeId = id
                         accessToken = if (foreground) token else null
                         snapshot = loaded
+                        requestReadable = requestOutcome?.isSuccess == true
+                        requests = requestOutcome?.getOrNull().orEmpty()
+                        deliveryConfigured = settingOutcome?.getOrNull()
+                        if (requestOutcome?.isFailure == true) Diagnostics.get(this).record(DiagnosticEvent(
+                            EventCode.REQUEST_LOAD_FAILED, correlation=correlation, remote=Outcome.FAILED,
+                            httpStatus=(requestOutcome.exceptionOrNull() as? SheetAccessException)?.status))
+                        if (settingOutcome?.isFailure == true) Diagnostics.get(this).record(DiagnosticEvent(
+                            EventCode.SETTINGS_LOAD_FAILED, correlation=correlation, remote=Outcome.FAILED,
+                            httpStatus=(settingOutcome.exceptionOrNull() as? SheetAccessException)?.status))
+                        val pending = pendingRequest()
+                        if (pending != null && requestReadable &&
+                            requests.singleOrNull { it.id == pending.id }?.sameSubmission(pending) == true) {
+                            if (clearRequest()) Diagnostics.get(this).record(DiagnosticEvent(
+                                EventCode.REQUEST_SAVED, correlation=UUID.fromString(pending.id),remote=Outcome.COMMITTED))
+                        }
                         filter = filter.reconcile(loaded.products)
                         saveFilter()
                         if (reconciled) markSynced()
@@ -265,7 +330,9 @@ class MainActivity : Activity() {
                         if (loaded.rejected > 0 || loaded.rejectedImages > 0) {
                             Diagnostics.get(this).record(DiagnosticEvent(EventCode.CATALOG_INVALID, correlation = correlation))
                         }
-                        if (loaded.rejected > 0) finishStatus(R.string.catalog_partial)
+                        if (hasPendingRequest()) finishStatus(R.string.request_unknown)
+                        else if (!requestReadable) finishStatus(R.string.request_unavailable)
+                        else if (loaded.rejected > 0) finishStatus(R.string.catalog_partial)
                         else finishStatus(if (hadPending) R.string.update_reconciled else if (loaded.products.isEmpty()) R.string.catalog_empty else R.string.catalog_ready)
                     }
                 } else {
@@ -305,6 +372,7 @@ class MainActivity : Activity() {
         fresh = false
         connect.isEnabled = false
         filtersButton.isEnabled = false
+        requestControls()
         retry.visibility = View.GONE
         submitCatalog(current,true,false)
         status.setText(R.string.saving_quantity)
@@ -372,11 +440,117 @@ class MainActivity : Activity() {
         connect.setText(if (savedId() == null) R.string.connect_sheet else R.string.caregiver)
         connect.isEnabled = true
         filtersButton.isEnabled = snapshot != null
+        requestControls()
         updateSummary()
         if (refreshRequested && foreground && savedId() != null) {
             refreshRequested = false
             // Defer until the current UI result has finished; no concurrent operation.
             list.post { if (!busy && foreground) authorize(false) }
+        }
+    }
+
+    private fun showRequestDialog() {
+        if (busy || !fresh || !requestReadable) return
+        if (hasPendingRequest()) {
+            AlertDialog.Builder(this).setTitle(R.string.request_unknown)
+                .setMessage(getString(R.string.request_pending_detail, prefs.getString("request_draft","").orEmpty()))
+                .setPositiveButton(R.string.reload_list) { _,_ -> authorize(false) }
+                .setNegativeButton(android.R.string.cancel,null).show()
+            return
+        }
+        val entry = EditText(this).apply {
+            hint = getString(R.string.request_hint)
+            textSize = 22f
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            filters = arrayOf(android.text.InputFilter.LengthFilter(Requests.MAX_TEXT))
+            setText(prefs.getString("request_draft",""))
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20),dp(12),dp(20),dp(12))
+            addView(entry)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.request_title).setView(panel)
+            .setPositiveButton(R.string.request_save,null)
+            .setNegativeButton(android.R.string.cancel) { _,_ -> prefs.edit().remove("request_draft").apply() }
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val request = Requests.new(entry.text.toString())
+                if (request == null) {
+                    entry.error = getString(R.string.request_required)
+                } else if (!busy && fresh && !hasPendingRequest()) {
+                    if (!prefs.edit().putString("request_draft",request.item).commit()) {
+                        entry.error = getString(R.string.connection_storage)
+                    } else {
+                        dialog.dismiss()
+                        saveRequest(request)
+                    }
+                }
+            }
+            entry.requestFocus()
+            dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        }
+        dialog.show()
+    }
+
+    private fun showPendingRequests() {
+        if (busy || !fresh || !requestReadable) return
+        val items = requests.filter { it.status == "Pending" }.map { it.item }
+        val builder = AlertDialog.Builder(this).setTitle(R.string.pending_title)
+        if (items.isEmpty()) builder.setMessage(R.string.no_pending_items)
+        else builder.setItems(items.toTypedArray()) { _,_ -> }
+        builder.setPositiveButton(android.R.string.ok,null).show()
+    }
+
+    private fun saveRequest(request: ItemRequest) {
+        val token = accessToken ?: return
+        val id = activeId ?: return
+        if (busy || !fresh || !foreground || savedId() != id || hasPendingRequest()) return
+        busy = true
+        fresh = false
+        connect.isEnabled = false
+        filtersButton.isEnabled = false
+        requestControls()
+        retry.visibility = View.GONE
+        snapshot?.let { submitCatalog(it,false) }
+        status.setText(R.string.request_saving)
+        val started = SystemClock.elapsedRealtime()
+        worker.execute {
+            val result = RequestUpdate.apply(request,
+                read = { SheetConnection.ensureRequests(token,id) },
+                journal = { prefs.edit().putString("pending_request_id",request.id)
+                    .putString("pending_request_date",request.date).putString("request_draft",request.item).commit() },
+                append = { SheetConnection.appendRequest(token,id,it) })
+            val saved = result is RequestResult.Saved && clearRequest()
+            val code = if (saved) EventCode.REQUEST_SAVED else if (result is RequestResult.NotSent)
+                EventCode.REQUEST_NOT_SENT else EventCode.REQUEST_UNKNOWN
+            val error = when(result) {
+                is RequestResult.NotSent -> result.error
+                is RequestResult.Unknown -> result.error
+                else -> null
+            }
+            Diagnostics.get(applicationContext).record(DiagnosticEvent(code,
+                correlation=UUID.fromString(request.id),durationMs=SystemClock.elapsedRealtime()-started,
+                local=Outcome.PRESERVED,remote=when(code) {
+                    EventCode.REQUEST_SAVED -> Outcome.COMMITTED
+                    EventCode.REQUEST_UNKNOWN -> Outcome.UNKNOWN
+                    else -> Outcome.PRESERVED
+                },retry=if(code==EventCode.REQUEST_UNKNOWN) Retry.UNSAFE else Retry.NA,
+                httpStatus=(error as? SheetAccessException)?.status))
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (saved && result is RequestResult.Saved) {
+                    requests = result.rows
+                    fresh = foreground && accessToken != null && !refreshRequested
+                    snapshot?.let { submitCatalog(it,fresh) }
+                    finishStatus(R.string.request_saved)
+                } else {
+                    // Keep the entered draft and any durable pending identity.
+                    finishFailure(code, if (code==EventCode.REQUEST_UNKNOWN) R.string.request_unknown
+                        else R.string.request_not_sent,record=false)
+                }
+            }
         }
     }
 

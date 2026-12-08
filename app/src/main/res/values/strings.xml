@@ -63,4 +63,22 @@
     <string name="request_summary_unknown">Requested: unknown</string>
     <string name="sync_never">Never</string>
     <string name="shopping_summary">%1$s\nLast synced: %2$s</string>
+    <string name="add_item">+ Add Item</string>
+    <string name="pending_items">Requests (%1$d)</string>
+    <string name="pending_title">Pending item requests</string>
+    <string name="no_pending_items">No pending item requests.</string>
+    <string name="request_title">Request a new item</string>
+    <string name="request_hint">Type the product you want</string>
+    <string name="request_save">Save</string>
+    <string name="request_required">Enter a product name.</string>
+    <string name="request_saving">Saving item request…</string>
+    <string name="request_saved">Item request saved.</string>
+    <string name="request_unknown">Item request not yet confirmed. Reload before requesting another item.</string>
+    <string name="request_not_sent">Item request not saved. Your text is retained. Reload and try again.</string>
+    <string name="request_unavailable">Item requests could not be loaded. Ask your caregiver to check the Requests tab.</string>
+    <string name="request_pending_detail">Request: %1$s\nPlease reload. If it is still unconfirmed, ask your caregiver to check the spreadsheet. Do not submit it again.</string>
+    <string name="delivery_settings">Delivery settings</string>
+    <string name="delivery_configured">Delivery address fields are configured in Settings. Product delivery availability is not verified.</string>
+    <string name="delivery_not_configured">Ask your caregiver to complete Delivery Address, Delivery City, Delivery State and Delivery Zip in Settings. Availability is not verified.</string>
+    <string name="delivery_settings_unknown">Delivery settings could not be checked. Reload the list.</string>
 </resources>

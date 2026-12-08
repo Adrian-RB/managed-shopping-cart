@@ -22,19 +22,75 @@ internal object SheetConnection {
             metadata.optJSONObject("capabilities")?.optBoolean("canEdit", false) != true) {
             throw InvalidSheetException()
         }
-        val range = Uri.encode("'Catalog'!A:G")
+        val rows = readRows(token, id, "'Catalog'!A:H")
+        if (!SheetContract.validHeaders(rows.firstOrNull()?.map { it as? String ?: "" } ?: emptyList()))
+            throw InvalidSheetException()
+        return CatalogParser.parse(rows)
+    }
+
+    private fun readRows(token: String, id: String, sheetRange: String): List<List<Any?>> {
+        require(SheetContract.selectedId(id) == id)
+        val range = Uri.encode(sheetRange)
         val values = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range?valueRenderOption=FORMULA", 2 * 1024 * 1024)
-        val header = values.optJSONArray("values")?.optJSONArray(0) ?: throw InvalidSheetException()
-        if (header.length() !in 3..7) throw InvalidSheetException()
-        val headers = (0 until header.length()).map { header.optString(it, "") }
-        if (!SheetContract.validHeaders(headers)) throw InvalidSheetException()
-        val data = values.optJSONArray("values") ?: throw InvalidSheetException()
+        val data = values.optJSONArray("values") ?: return emptyList()
         if (data.length() > 2001) throw InvalidSheetException()
-        val rows = (0 until data.length()).map { index ->
+        return (0 until data.length()).map { index ->
             val row = data.optJSONArray(index) ?: throw InvalidSheetException()
             (0 until row.length()).map { col -> row.opt(col).takeUnless { it == JSONObject.NULL } }
         }
-        return CatalogParser.parse(rows)
+    }
+
+    private fun sheetProperties(token: String, id: String): List<JSONObject> {
+        require(SheetContract.selectedId(id) == id)
+        val data = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id?fields=sheets(properties(title,sheetId))")
+            .optJSONArray("sheets") ?: throw InvalidSheetException()
+        return (0 until data.length()).map { data.getJSONObject(it).getJSONObject("properties") }
+    }
+
+    fun loadRequests(token: String, id: String): List<ItemRequest>? {
+        if (sheetProperties(token,id).none { it.optString("title") == "Requests" }) return null
+        return Requests.parse(readRows(token,id,"'Requests'!A:D"))
+    }
+
+    fun settingsConfigured(token: String, id: String): Boolean {
+        if (sheetProperties(token,id).none { it.optString("title") == "Settings" }) return false
+        return DeliverySettings.configured(readRows(token,id,"'Settings'!A1:B50"))
+    }
+
+    // Called only by an explicit Save for an approved new item. AddSheet and
+    // its exact header are a single atomic batch; existing tabs never overwritten.
+    fun ensureRequests(token: String, id: String): List<ItemRequest> {
+        loadRequests(token,id)?.let { return it }
+        val existing = sheetProperties(token,id)
+        if (existing.any { it.optString("title") == "Requests" })
+            return Requests.parse(readRows(token,id,"'Requests'!A:D"))
+        val occupied = existing.map { it.getInt("sheetId") }.toSet()
+        val newId = generateSequence { java.util.concurrent.ThreadLocalRandom.current().nextInt(1,Int.MAX_VALUE) }
+            .first { it !in occupied }
+        val properties = JSONObject().put("title","Requests").put("sheetId",newId)
+            .put("gridProperties",JSONObject().put("rowCount",2001).put("columnCount",4))
+        val cells = JSONArray()
+        Requests.headers.forEach { cells.put(JSONObject().put("userEnteredValue",JSONObject().put("stringValue",it))) }
+        val update = JSONObject().put("start",JSONObject().put("sheetId",newId).put("rowIndex",0).put("columnIndex",0))
+            .put("rows",JSONArray().put(JSONObject().put("values",cells))).put("fields","userEnteredValue")
+        val body = JSONObject().put("requests",JSONArray()
+            .put(JSONObject().put("addSheet",JSONObject().put("properties",properties)))
+            .put(JSONObject().put("updateCells",update)))
+        get(token,"https://sheets.googleapis.com/v4/spreadsheets/$id:batchUpdate",
+            body=body.toString().toByteArray(Charsets.UTF_8),method="POST")
+        return loadRequests(token,id) ?: throw InvalidSheetException()
+    }
+
+    fun appendRequest(token: String, id: String, request: ItemRequest) {
+        require(SheetContract.selectedId(id) == id && ProductIdentity.valid(request.id) != null &&
+            Requests.text(request.item) == request.item && request.status == "Pending")
+        val range = Uri.encode("'Requests'!A:D")
+        val body = JSONObject().put("majorDimension","ROWS")
+            .put("values",JSONArray().put(JSONArray(request.cells()))).toString().toByteArray(Charsets.UTF_8)
+        val result = get(token,"https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",
+            body=body,method="POST")
+        if (result.optString("spreadsheetId") != id ||
+            result.optJSONObject("updates")?.optInt("updatedCells") != 4) throw InvalidSheetException()
     }
 
     fun writeQuantity(token: String, id: String, row: Int, quantity: Int) {
@@ -49,7 +105,7 @@ internal object SheetConnection {
             CatalogParser.quantity(returned) != quantity) throw InvalidSheetException()
     }
 
-    private fun get(token: String, url: String, limit: Int = 65536, body: ByteArray? = null): JSONObject {
+    private fun get(token: String, url: String, limit: Int = 65536, body: ByteArray? = null, method: String = "PUT"): JSONObject {
         val connection = URL(url).openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -58,7 +114,7 @@ internal object SheetConnection {
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Accept", "application/json")
             if (body != null) {
-                connection.requestMethod = "PUT"
+                connection.requestMethod = method
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 connection.setFixedLengthStreamingMode(body.size)
