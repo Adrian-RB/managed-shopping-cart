@@ -1,4 +1,4 @@
-name: Managed Shopping Cart — exact-source DEV APK
+name: Managed Shopping Cart — native cache qualification and DEV APK
 run-name: MSC DEV build ${{ inputs.source_sha }}
 on:
   workflow_dispatch:
@@ -8,24 +8,30 @@ on:
         required: true
         type: string
       approved_plan:
-        description: 'New exact Build it approval comment ID'
+        description: 'Exact owner-approved cache qualification and Build it comment ID'
         required: true
         type: string
+cache-mode: read
 permissions:
   contents: read
+concurrency:
+  group: msc-trusted-cache-bootstrap
+  cancel-in-progress: false
 jobs:
   authorize:
     if: github.ref == 'refs/heads/chat/v04-dev-build' && github.actor_id == '103681480' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    cache-mode: none
     permissions:
       contents: read
       issues: read
       actions: read
     outputs:
       source: ${{ steps.check.outputs.source }}
+      cache_key: ${{ steps.check.outputs.cache_key }}
     steps:
-      - name: Confirm exact recorded approval and prior V1
+      - name: Confirm exact owner approval and prior dependency failure
         id: check
         env:
           TOKEN: ${{ github.token }}
@@ -58,21 +64,410 @@ jobs:
           assert (c.get("performed_via_github_app") or {}).get("id") in (None,1144995)
           assert c["issue_url"] == "https://api.github.com/repos/"+repo+"/issues/1"
           lines = c["body"].splitlines()
-          assert lines[0] == "MSC_APPROVED_BUILD "+source+" "+trust+" 47962415268"
+          assert lines[0] == "MSC_APPROVED_CACHE_BUILD "+source+" "+trust+" 47962415268"
           assert len(lines) == 2 and lines[1].startswith("Owner authorization: ")
           v = get("/actions/runs/47962415268")
-          assert v["conclusion"] == "success" and v["status"] == "completed" and v["head_sha"] == main
+          assert v["conclusion"] == "failure" and v["status"] == "completed" and v["head_sha"] == main
           assert v["display_title"] == "MSC verification request 7501876842"
           prior = get("/issues/comments/7501876842")
           assert prior["body"].startswith("MSC_VERIFY_V1 execute "+source+" ")
           runs = get("/actions/workflows/verify.yml/runs?branch=chat%2Fv04-dev-build&event=workflow_dispatch&per_page=100")
           assert runs["total_count"] <= 100
           assert not any(x["head_sha"] == trust and x["id"] < int(e["GITHUB_RUN_ID"]) for x in runs["workflow_runs"])
-          with open(e["GITHUB_OUTPUT"],"a") as out: out.write("source="+source+"\n")
-          print("Exact source, workflow, authorization and V1 confirmed; one DEV build.")
+          with open(e["GITHUB_OUTPUT"],"a") as out:
+              out.write("source="+source+"\n")
+              out.write("cache_key=msc-modules2-linux-g8111-agp892-k2120-sdk35-"+e["GITHUB_RUN_ID"]+"\n")
+          print("Exact source, workflow, owner authorization and prior dependency failure confirmed.")
           PY
-  build:
+  producer:
+    name: Populate trusted v3 dependency supply
     needs: authorize
+    cache-mode: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 9c195ffe7fa3f650e6d19200f6f671e0894e7224
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Pinned Gradle and SDK
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/gradle-8.11.1-bin.zip"
+          curl --fail --silent --show-error --location --proto '=https' --retry 1 --retry-delay 5 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $zip" | sha256sum --check
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+      - name: Prepare clean isolated Gradle home
+        run: |
+          set -euo pipefail
+          test "${ACTIONS_CACHE_MODE:-}" = write
+          test ! -e "$RUNNER_TEMP/msc-gradle"
+          mkdir -m 700 "$RUNNER_TEMP/msc-gradle"
+      - name: Populate only reviewed unsigned tasks from accepted main
+        run: |
+          set -euo pipefail
+          test "${ACTIONS_CACHE_MODE:-}" = "write"
+          test "$(git rev-parse HEAD)" = "9c195ffe7fa3f650e6d19200f6f671e0894e7224"
+          test -z "$(git status --porcelain)"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/msc-gradle"
+          test -d "$GRADLE_USER_HOME"
+          args=(--no-daemon --no-configuration-cache --no-build-cache --console=plain --max-workers=1 -Dorg.gradle.internal.repository.max.tentatives=1 -Dorg.gradle.internal.repository.initial.backoff=5000 "-PsourceRevision=9c195ffe7fa3f650e6d19200f6f671e0894e7224")
+          cat > "$RUNNER_TEMP/v1-expected.txt" <<'TASKS'
+          :app:checkKotlinGradlePluginConfigurationErrors
+          :app:preBuild
+          :app:preDebugBuild
+          :app:generateDebugBuildConfig
+          :app:checkDebugAarMetadata
+          :app:generateDebugResValues
+          :app:mapDebugSourceSetPaths
+          :app:generateDebugResources
+          :app:mergeDebugResources
+          :app:packageDebugResources
+          :app:parseDebugLocalResources
+          :app:createDebugCompatibleScreenManifests
+          :app:extractDeepLinksDebug
+          :app:processDebugMainManifest
+          :app:processDebugManifest
+          :app:processDebugManifestForPackage
+          :app:processDebugResources
+          :app:compileDebugKotlin
+          :app:javaPreCompileDebug
+          :app:compileDebugJavaWithJavac
+          :app:bundleDebugClassesToRuntimeJar
+          :app:bundleDebugClassesToCompileJar
+          :app:compileDebugUnitTestKotlin
+          :app:preDebugUnitTestBuild
+          :app:javaPreCompileDebugUnitTest
+          :app:compileDebugUnitTestJavaWithJavac
+          :app:processDebugJavaRes
+          :app:processDebugUnitTestJavaRes
+          :app:testDebugUnitTest
+          :app:preDebugAndroidTestBuild
+          :app:generateDebugAndroidTestResValues
+          :app:generateDebugAndroidTestLintModel
+          :app:extractProguardFiles
+          :app:generateDebugLintReportModel
+          :app:generateDebugUnitTestLintModel
+          :app:lintAnalyzeDebug
+          :app:lintAnalyzeDebugAndroidTest
+          :app:lintAnalyzeDebugUnitTest
+          :app:lintReportDebug
+          :app:lintDebug
+          TASKS
+          cat > "$RUNNER_TEMP/warm-allowed.txt" <<'TASKS'
+          :app:checkKotlinGradlePluginConfigurationErrors
+          :app:preBuild
+          :app:preDebugBuild
+          :app:generateDebugBuildConfig
+          :app:checkDebugAarMetadata
+          :app:generateDebugResValues
+          :app:mapDebugSourceSetPaths
+          :app:generateDebugResources
+          :app:mergeDebugResources
+          :app:packageDebugResources
+          :app:parseDebugLocalResources
+          :app:createDebugCompatibleScreenManifests
+          :app:extractDeepLinksDebug
+          :app:processDebugMainManifest
+          :app:processDebugManifest
+          :app:processDebugManifestForPackage
+          :app:processDebugResources
+          :app:compileDebugKotlin
+          :app:javaPreCompileDebug
+          :app:compileDebugJavaWithJavac
+          :app:bundleDebugClassesToRuntimeJar
+          :app:bundleDebugClassesToCompileJar
+          :app:compileDebugUnitTestKotlin
+          :app:preDebugUnitTestBuild
+          :app:javaPreCompileDebugUnitTest
+          :app:compileDebugUnitTestJavaWithJavac
+          :app:processDebugJavaRes
+          :app:processDebugUnitTestJavaRes
+          :app:testDebugUnitTest
+          :app:preDebugAndroidTestBuild
+          :app:generateDebugAndroidTestResValues
+          :app:generateDebugAndroidTestLintModel
+          :app:extractProguardFiles
+          :app:generateDebugLintReportModel
+          :app:generateDebugUnitTestLintModel
+          :app:lintAnalyzeDebug
+          :app:lintAnalyzeDebugAndroidTest
+          :app:lintAnalyzeDebugUnitTest
+          :app:lintReportDebug
+          :app:lintDebug
+          :app:mergeDebugNativeDebugMetadata
+          :app:mergeDebugShaders
+          :app:compileDebugShaders
+          :app:generateDebugAssets
+          :app:mergeDebugAssets
+          :app:compressDebugAssets
+          :app:desugarDebugFileDependencies
+          :app:dexBuilderDebug
+          :app:mergeDebugGlobalSynthetics
+          :app:mergeDebugJavaResource
+          :app:checkDebugDuplicateClasses
+          :app:mergeExtDexDebug
+          :app:mergeLibDexDebug
+          :app:mergeProjectDexDebug
+          :app:mergeDebugJniLibFolders
+          :app:mergeDebugNativeLibs
+          :app:stripDebugDebugSymbols
+          :app:writeDebugAppMetadata
+          TASKS
+          v1=(:app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug)
+          warm=(:app:mergeExtDexDebug :app:mergeLibDexDebug :app:mergeProjectDexDebug :app:mergeDebugJavaResource :app:stripDebugDebugSymbols :app:compressDebugAssets)
+          gradle "${args[@]}" "${v1[@]}" --dry-run | tee "$RUNNER_TEMP/v1-plan.log"
+          sed -nE 's/^(:[^ ]+) SKIPPED$/\1/p' "$RUNNER_TEMP/v1-plan.log" > "$RUNNER_TEMP/v1-tasks.txt"
+          cmp "$RUNNER_TEMP/v1-expected.txt" "$RUNNER_TEMP/v1-tasks.txt"
+          sha256sum "$RUNNER_TEMP/v1-tasks.txt"
+          gradle "${args[@]}" "${v1[@]}"
+          gradle "${args[@]}" "${warm[@]}" --dry-run | tee "$RUNNER_TEMP/warm-plan.log"
+          sed -nE 's/^(:[^ ]+) SKIPPED$/\1/p' "$RUNNER_TEMP/warm-plan.log" > "$RUNNER_TEMP/warm-tasks.txt"
+          for task in "${warm[@]}"; do grep -Fxq "$task" "$RUNNER_TEMP/warm-tasks.txt"; done
+          while IFS= read -r task; do
+            grep -Fxq "$task" "$RUNNER_TEMP/warm-allowed.txt" || { echo "Unreviewed dependency preparation task: $task"; exit 1; }
+          done < "$RUNNER_TEMP/warm-tasks.txt"
+          sha256sum "$RUNNER_TEMP/warm-tasks.txt"
+          gradle "${args[@]}" "${warm[@]}"
+          test -z "$(git status --porcelain)"
+          if find app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -print -quit | grep -q .; then exit 1; fi
+          echo "Exact write dependency coverage: compile, JVM tests, lint, unsigned dex/resource preparation passed." >> "$GITHUB_STEP_SUMMARY"
+      - name: Inspect and sanitize dependency-only cache
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/msc-gradle/caches/modules-2"
+          test -d "$root/files-2.1"
+          test -z "$(find "$root" -type l -print -quit)"
+          find "$root" -type f \( -name '*.lock' -o -name 'gc.properties' \) -delete
+          python3 - "$root/files-2.1" <<'PY'
+          import pathlib, sys, hashlib, re
+          root = pathlib.Path(sys.argv[1])
+          files = [p for p in root.rglob("*") if p.is_file()]
+          assert files
+          for p in files:
+              assert re.fullmatch(r"[a-f0-9]{1,40}",p.parent.name)
+              with p.open("rb") as f:
+                  assert hashlib.file_digest(f,"sha1").hexdigest().lstrip("0") == p.parent.name.lstrip("0")
+          print("Dependency files checked:",len(files))
+          PY
+      - name: Check new exact key does not already exist
+        id: before_save
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/msc-gradle/caches/modules-2
+          key: ${{ needs.authorize.outputs.cache_key }}
+          lookup-only: true
+      - name: Reject existing key
+        env:
+          MATCHED: ${{ steps.before_save.outputs.cache-matched-key }}
+          HIT: ${{ steps.before_save.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          test -z "$MATCHED"
+          test "$HIT" != true
+      - name: Publish only successfully populated dependency cache
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/msc-gradle/caches/modules-2
+          key: ${{ needs.authorize.outputs.cache_key }}
+      - name: Confirm exact cache published
+        id: published
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/msc-gradle/caches/modules-2
+          key: ${{ needs.authorize.outputs.cache_key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - name: Check publication
+        env:
+          KEY: ${{ needs.authorize.outputs.cache_key }}
+          HIT: ${{ steps.published.outputs.cache-hit }}
+          MATCHED: ${{ steps.published.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          test "$HIT" = true
+          test "$MATCHED" = "$KEY"
+          echo "Published native cache generation: $KEY" >> "$GITHUB_STEP_SUMMARY"
+  qualify:
+    name: Fresh read-only cache qualification on exact v4
+    needs: [authorize, producer]
+    cache-mode: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.authorize.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Pinned Gradle and SDK
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/gradle-8.11.1-bin.zip"
+          curl --fail --silent --show-error --location --proto '=https' --retry 1 --retry-delay 5 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $zip" | sha256sum --check
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+      - name: Restore exact dependency generation (no fallback)
+        id: restored
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/msc-gradle/caches/modules-2
+          key: ${{ needs.authorize.outputs.cache_key }}
+          fail-on-cache-miss: true
+      - name: Confirm read-only exact cache
+        env:
+          KEY: ${{ needs.authorize.outputs.cache_key }}
+          HIT: ${{ steps.restored.outputs.cache-hit }}
+          MATCHED: ${{ steps.restored.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          test "${ACTIONS_CACHE_MODE:-}" = read
+          test "$HIT" = true
+          test "$MATCHED" = "$KEY"
+          test -d "$RUNNER_TEMP/msc-gradle/caches/modules-2/files-2.1"
+      - name: Execute full exact V1 and unsigned dependency preparation offline
+        run: |
+          set -euo pipefail
+          test "${ACTIONS_CACHE_MODE:-}" = "read"
+          test "$(git rev-parse HEAD)" = "${{ needs.authorize.outputs.source }}"
+          test -z "$(git status --porcelain)"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/msc-gradle"
+          test -d "$GRADLE_USER_HOME"
+          args=(--no-daemon --no-configuration-cache --no-build-cache --console=plain --offline "-PsourceRevision=${{ needs.authorize.outputs.source }}")
+          cat > "$RUNNER_TEMP/v1-expected.txt" <<'TASKS'
+          :app:checkKotlinGradlePluginConfigurationErrors
+          :app:preBuild
+          :app:preDebugBuild
+          :app:generateDebugBuildConfig
+          :app:checkDebugAarMetadata
+          :app:generateDebugResValues
+          :app:mapDebugSourceSetPaths
+          :app:generateDebugResources
+          :app:mergeDebugResources
+          :app:packageDebugResources
+          :app:parseDebugLocalResources
+          :app:createDebugCompatibleScreenManifests
+          :app:extractDeepLinksDebug
+          :app:processDebugMainManifest
+          :app:processDebugManifest
+          :app:processDebugManifestForPackage
+          :app:processDebugResources
+          :app:compileDebugKotlin
+          :app:javaPreCompileDebug
+          :app:compileDebugJavaWithJavac
+          :app:bundleDebugClassesToRuntimeJar
+          :app:bundleDebugClassesToCompileJar
+          :app:compileDebugUnitTestKotlin
+          :app:preDebugUnitTestBuild
+          :app:javaPreCompileDebugUnitTest
+          :app:compileDebugUnitTestJavaWithJavac
+          :app:processDebugJavaRes
+          :app:processDebugUnitTestJavaRes
+          :app:testDebugUnitTest
+          :app:preDebugAndroidTestBuild
+          :app:generateDebugAndroidTestResValues
+          :app:generateDebugAndroidTestLintModel
+          :app:extractProguardFiles
+          :app:generateDebugLintReportModel
+          :app:generateDebugUnitTestLintModel
+          :app:lintAnalyzeDebug
+          :app:lintAnalyzeDebugAndroidTest
+          :app:lintAnalyzeDebugUnitTest
+          :app:lintReportDebug
+          :app:lintDebug
+          TASKS
+          cat > "$RUNNER_TEMP/warm-allowed.txt" <<'TASKS'
+          :app:checkKotlinGradlePluginConfigurationErrors
+          :app:preBuild
+          :app:preDebugBuild
+          :app:generateDebugBuildConfig
+          :app:checkDebugAarMetadata
+          :app:generateDebugResValues
+          :app:mapDebugSourceSetPaths
+          :app:generateDebugResources
+          :app:mergeDebugResources
+          :app:packageDebugResources
+          :app:parseDebugLocalResources
+          :app:createDebugCompatibleScreenManifests
+          :app:extractDeepLinksDebug
+          :app:processDebugMainManifest
+          :app:processDebugManifest
+          :app:processDebugManifestForPackage
+          :app:processDebugResources
+          :app:compileDebugKotlin
+          :app:javaPreCompileDebug
+          :app:compileDebugJavaWithJavac
+          :app:bundleDebugClassesToRuntimeJar
+          :app:bundleDebugClassesToCompileJar
+          :app:compileDebugUnitTestKotlin
+          :app:preDebugUnitTestBuild
+          :app:javaPreCompileDebugUnitTest
+          :app:compileDebugUnitTestJavaWithJavac
+          :app:processDebugJavaRes
+          :app:processDebugUnitTestJavaRes
+          :app:testDebugUnitTest
+          :app:preDebugAndroidTestBuild
+          :app:generateDebugAndroidTestResValues
+          :app:generateDebugAndroidTestLintModel
+          :app:extractProguardFiles
+          :app:generateDebugLintReportModel
+          :app:generateDebugUnitTestLintModel
+          :app:lintAnalyzeDebug
+          :app:lintAnalyzeDebugAndroidTest
+          :app:lintAnalyzeDebugUnitTest
+          :app:lintReportDebug
+          :app:lintDebug
+          :app:mergeDebugNativeDebugMetadata
+          :app:mergeDebugShaders
+          :app:compileDebugShaders
+          :app:generateDebugAssets
+          :app:mergeDebugAssets
+          :app:compressDebugAssets
+          :app:desugarDebugFileDependencies
+          :app:dexBuilderDebug
+          :app:mergeDebugGlobalSynthetics
+          :app:mergeDebugJavaResource
+          :app:checkDebugDuplicateClasses
+          :app:mergeExtDexDebug
+          :app:mergeLibDexDebug
+          :app:mergeProjectDexDebug
+          :app:mergeDebugJniLibFolders
+          :app:mergeDebugNativeLibs
+          :app:stripDebugDebugSymbols
+          :app:writeDebugAppMetadata
+          TASKS
+          v1=(:app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug)
+          warm=(:app:mergeExtDexDebug :app:mergeLibDexDebug :app:mergeProjectDexDebug :app:mergeDebugJavaResource :app:stripDebugDebugSymbols :app:compressDebugAssets)
+          gradle "${args[@]}" "${v1[@]}" --dry-run | tee "$RUNNER_TEMP/v1-plan.log"
+          sed -nE 's/^(:[^ ]+) SKIPPED$/\1/p' "$RUNNER_TEMP/v1-plan.log" > "$RUNNER_TEMP/v1-tasks.txt"
+          cmp "$RUNNER_TEMP/v1-expected.txt" "$RUNNER_TEMP/v1-tasks.txt"
+          sha256sum "$RUNNER_TEMP/v1-tasks.txt"
+          gradle "${args[@]}" "${v1[@]}"
+          gradle "${args[@]}" "${warm[@]}" --dry-run | tee "$RUNNER_TEMP/warm-plan.log"
+          sed -nE 's/^(:[^ ]+) SKIPPED$/\1/p' "$RUNNER_TEMP/warm-plan.log" > "$RUNNER_TEMP/warm-tasks.txt"
+          for task in "${warm[@]}"; do grep -Fxq "$task" "$RUNNER_TEMP/warm-tasks.txt"; done
+          while IFS= read -r task; do
+            grep -Fxq "$task" "$RUNNER_TEMP/warm-allowed.txt" || { echo "Unreviewed dependency preparation task: $task"; exit 1; }
+          done < "$RUNNER_TEMP/warm-tasks.txt"
+          sha256sum "$RUNNER_TEMP/warm-tasks.txt"
+          gradle "${args[@]}" "${warm[@]}"
+          test -z "$(git status --porcelain)"
+          if find app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -print -quit | grep -q .; then exit 1; fi
+          echo "Exact read dependency coverage: compile, JVM tests, lint, unsigned dex/resource preparation passed." >> "$GITHUB_STEP_SUMMARY"
+  build:
+    needs: [authorize, qualify]
+    cache-mode: read
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -104,6 +499,24 @@ jobs:
           test -f "$ANDROID_HOME/platforms/android-35/android.jar"
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
           test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
+      - name: Restore exact dependency generation (no fallback)
+        id: restored
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/msc-gradle/caches/modules-2
+          key: ${{ needs.authorize.outputs.cache_key }}
+          fail-on-cache-miss: true
+      - name: Confirm read-only exact cache
+        env:
+          KEY: ${{ needs.authorize.outputs.cache_key }}
+          HIT: ${{ steps.restored.outputs.cache-hit }}
+          MATCHED: ${{ steps.restored.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          test "${ACTIONS_CACHE_MODE:-}" = read
+          test "$HIT" = true
+          test "$MATCHED" = "$KEY"
+          test -d "$RUNNER_TEMP/msc-gradle/caches/modules-2/files-2.1"
       - name: Assemble exact DEV APK with registered signing identity
         env:
           DEV_KEYSTORE_BASE64: ${{ secrets.DEV_KEYSTORE_BASE64 }}
@@ -121,7 +534,9 @@ jobs:
           export DEV_KEYSTORE_PATH="$keydir/dev.p12"
           printf '%s' "$DEV_KEYSTORE_BASE64" | base64 --decode > "$DEV_KEYSTORE_PATH"
           unset DEV_KEYSTORE_BASE64
-          args=(--no-daemon --no-configuration-cache --no-build-cache --console=plain "-PsourceRevision=$SOURCE_SHA" :app:assembleDebug)
+          export GRADLE_USER_HOME="$RUNNER_TEMP/msc-gradle"
+          test "${ACTIONS_CACHE_MODE:-}" = read
+          args=(--offline --no-daemon --no-configuration-cache --no-build-cache --console=plain "-PsourceRevision=$SOURCE_SHA" :app:assembleDebug)
           gradle "${args[@]}" --dry-run | tee "$RUNNER_TEMP/build-plan.log"
           sed -nE 's/^(:[^ ]+) SKIPPED$/\1/p' "$RUNNER_TEMP/build-plan.log" > "$RUNNER_TEMP/build-tasks.txt"
           grep -Fxq ':app:assembleDebug' "$RUNNER_TEMP/build-tasks.txt"
@@ -186,6 +601,7 @@ jobs:
           retention-days: 14
   emulator:
     needs: [authorize, build]
+    cache-mode: none
     permissions:
       contents: read
       actions: read
