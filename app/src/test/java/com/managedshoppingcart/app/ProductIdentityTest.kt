@@ -34,6 +34,14 @@ class ProductIdentityTest {
         assertNull(ProductIdentity.migration(listOf(SheetContract.identityHeaders,row("A",a))))
         assertNull(ProductIdentity.migration(existing) { a })
     }
+    @Test fun confirmationChecksCatalogAndUniqueIds() {
+        val before = listOf(SheetContract.frequencyHeaders,listOf("A","Category",1))
+        val after = listOf(SheetContract.identityHeaders,row("A",a,qty=1))
+        assertTrue(ProductIdentity.complete(after))
+        assertFalse(ProductIdentity.complete(listOf(SheetContract.identityHeaders,row("A",a),row("B",a))))
+        assertTrue(ProductIdentity.unchangedCatalog(before,after))
+        assertFalse(ProductIdentity.unchangedCatalog(before,listOf(SheetContract.identityHeaders,row("A",a,qty=2))))
+    }
     @Test fun linkReplacementDoesNotChangeStableIdentity() {
         val old = CatalogParser.parse(listOf(SheetContract.identityHeaders,row("A",a,"https://walmart.com/ip/123",1)))
         val fresh = CatalogParser.parse(listOf(SheetContract.identityHeaders,row("A",a,"https://walmart.com/ip/456",1)))

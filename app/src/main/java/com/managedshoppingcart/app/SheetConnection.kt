@@ -22,10 +22,46 @@ internal object SheetConnection {
             metadata.optJSONObject("capabilities")?.optBoolean("canEdit", false) != true) {
             throw InvalidSheetException()
         }
-        val rows = readRows(token, id, "'Catalog'!A:H")
+        val rows = catalogRows(token,id)
         if (!SheetContract.validHeaders(rows.firstOrNull()?.map { it as? String ?: "" } ?: emptyList()))
             throw InvalidSheetException()
         return CatalogParser.parse(rows)
+    }
+
+    private fun catalogRows(token: String, id: String): List<List<Any?>> {
+        val catalog = sheetProperties(token,id).singleOrNull { it.optString("title") == "Catalog" }
+            ?: throw InvalidSheetException()
+        val columns = catalog.optJSONObject("gridProperties")?.optInt("columnCount",0) ?: 0
+        if (columns < 3) throw InvalidSheetException()
+        val last = ('A'.code + minOf(columns,8) - 1).toChar()
+        return readRows(token,id,"'Catalog'!A:" + last)
+    }
+
+    fun productIdsComplete(token: String,id: String) = ProductIdentity.complete(catalogRows(token,id))
+
+    // Only H may be written, after explicit caregiver approval and successful
+    // current-schema validation. Existing H content is never replaced.
+    fun prepareProductIds(token: String,id: String,beforeWrite: () -> Boolean): Boolean {
+        val rows = catalogRows(token,id)
+        if (ProductIdentity.complete(rows)) return true
+        val plan = ProductIdentity.migration(rows) ?: throw InvalidSheetException()
+        val catalog = sheetProperties(token,id).singleOrNull { it.optString("title") == "Catalog" }
+            ?: throw InvalidSheetException()
+        val columns = catalog.optJSONObject("gridProperties")?.optInt("columnCount",0) ?: 0
+        // Do not alter the grid structure or overwrite an unknown column.
+        if (columns < 8 || !beforeWrite()) return false
+        val range = "'Catalog'!H1:H" + plan.size
+        val cells = JSONArray()
+        plan.forEach { cells.put(JSONArray(it)) }
+        val body = JSONObject().put("majorDimension","ROWS").put("values",cells)
+        val response = get(token,"https://sheets.googleapis.com/v4/spreadsheets/$id/values/" + Uri.encode(range) +
+            "?valueInputOption=RAW",body=body.toString().toByteArray(Charsets.UTF_8))
+        if (response.optString("spreadsheetId") != id) throw InvalidSheetException()
+        val confirmed = catalogRows(token,id)
+        if (!ProductIdentity.complete(confirmed) || !ProductIdentity.unchangedCatalog(rows,confirmed)) throw InvalidSheetException()
+        val actual = confirmed.map { listOf(it.getOrNull(7)?.toString().orEmpty()) }
+        if (actual != plan) throw InvalidSheetException()
+        return true
     }
 
     private fun readRows(token: String, id: String, sheetRange: String): List<List<Any?>> {
@@ -42,7 +78,7 @@ internal object SheetConnection {
 
     private fun sheetProperties(token: String, id: String): List<JSONObject> {
         require(SheetContract.selectedId(id) == id)
-        val data = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id?fields=sheets(properties(title,sheetId))")
+        val data = get(token, "https://sheets.googleapis.com/v4/spreadsheets/$id?fields=sheets(properties(title,sheetId,gridProperties(columnCount)))")
             .optJSONArray("sheets") ?: throw InvalidSheetException()
         return (0 until data.length()).map { data.getJSONObject(it).getJSONObject("properties") }
     }

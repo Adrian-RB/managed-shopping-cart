@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private var requests: List<ItemRequest> = emptyList()
     private var requestReadable = false
     private var deliveryConfigured: Boolean? = null
+    private fun hasPendingMigration() = prefs.getBoolean("pending_id_migration",false)
     private fun hasPendingRequest() = prefs.contains("pending_request_id")
     private fun pendingRequest(): ItemRequest? {
         val id = prefs.getString("pending_request_id", null) ?: return null
@@ -94,7 +95,7 @@ class MainActivity : Activity() {
             isEnabled = !busy
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity).setTitle(R.string.caregiver)
-                    .setItems(arrayOf(getString(R.string.change_sheet),getString(R.string.diagnostics),getString(R.string.reload_list),getString(R.string.delivery_settings))) { _, choice ->
+                    .setItems(arrayOf(getString(R.string.change_sheet),getString(R.string.diagnostics),getString(R.string.reload_list),getString(R.string.delivery_settings),getString(R.string.prepare_product_ids))) { _, choice ->
                         when (choice) {
                             0 -> authorize(true)
                             1 -> startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java))
@@ -105,6 +106,7 @@ class MainActivity : Activity() {
                                     false -> R.string.delivery_not_configured
                                     null -> R.string.delivery_settings_unknown
                                 }).setPositiveButton(android.R.string.ok,null).show()
+                            4 -> showProductIdPreparation()
                         }
                     }.setNegativeButton(android.R.string.cancel,null).show()
             }
@@ -197,8 +199,8 @@ class MainActivity : Activity() {
 
     private fun authorize(pick: Boolean) {
         if (busy || !foreground) return
-        if (pick && (prefs.getBoolean("pending_write",false) || hasPendingRequest())) {
-            status.setText(if (hasPendingRequest()) R.string.request_unknown else R.string.update_unknown)
+        if (pick && (prefs.getBoolean("pending_write",false) || hasPendingRequest() || hasPendingMigration())) {
+            status.setText(if (hasPendingRequest()) R.string.request_unknown else if (hasPendingMigration()) R.string.ids_unknown else R.string.update_unknown)
             retry.visibility = View.VISIBLE
             return
         }
@@ -284,6 +286,7 @@ class MainActivity : Activity() {
             val outcome = runCatching { SheetConnection.load(token, id) }
             val requestOutcome = if (outcome.isSuccess) runCatching { SheetConnection.loadRequests(token,id) } else null
             val settingOutcome = if (outcome.isSuccess) runCatching { SheetConnection.settingsConfigured(token,id) } else null
+            val migrated = if (outcome.isSuccess && hasPendingMigration()) runCatching { SheetConnection.productIdsComplete(token,id) }.getOrDefault(false) else false
             val elapsed = SystemClock.elapsedRealtime() - started
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
@@ -310,6 +313,7 @@ class MainActivity : Activity() {
                         if (settingOutcome?.isFailure == true) Diagnostics.get(this).record(DiagnosticEvent(
                             EventCode.SETTINGS_LOAD_FAILED, correlation=correlation, remote=Outcome.FAILED,
                             httpStatus=(settingOutcome.exceptionOrNull() as? SheetAccessException)?.status))
+                        if (migrated) prefs.edit().remove("pending_id_migration").commit()
                         val pending = pendingRequest()
                         if (pending != null && requestReadable &&
                             requests.singleOrNull { it.id == pending.id }?.sameSubmission(pending) == true) {
@@ -330,7 +334,11 @@ class MainActivity : Activity() {
                         if (loaded.rejected > 0 || loaded.rejectedImages > 0) {
                             Diagnostics.get(this).record(DiagnosticEvent(EventCode.CATALOG_INVALID, correlation = correlation))
                         }
-                        if (hasPendingRequest()) finishStatus(R.string.request_unknown)
+                        if (hasPendingMigration()) {
+                            fresh = false
+                            submitCatalog(loaded,false)
+                            finishStatus(R.string.ids_unknown)
+                        } else if (hasPendingRequest()) finishStatus(R.string.request_unknown)
                         else if (!requestReadable) finishStatus(R.string.request_unavailable)
                         else if (loaded.rejected > 0) finishStatus(R.string.catalog_partial)
                         else finishStatus(if (hadPending) R.string.update_reconciled else if (loaded.products.isEmpty()) R.string.catalog_empty else R.string.catalog_ready)
@@ -348,9 +356,10 @@ class MainActivity : Activity() {
 
     private fun finishFailure(code: EventCode, message: Int, correlation: UUID? = null,
                               duration: Long? = null, httpStatus: Int? = null, record: Boolean = true) {
+        val unknown = code in setOf(EventCode.UPDATE_UNKNOWN,EventCode.REQUEST_UNKNOWN,EventCode.IDS_UNKNOWN)
         if (record) Diagnostics.get(this).record(DiagnosticEvent(code, correlation = correlation,
-            local = Outcome.PRESERVED, remote = if (code == EventCode.UPDATE_UNKNOWN) Outcome.UNKNOWN else Outcome.FAILED,
-            retry = if (code == EventCode.UPDATE_UNKNOWN) Retry.UNSAFE else Retry.SAFE,
+            local = Outcome.PRESERVED, remote = if (unknown) Outcome.UNKNOWN else Outcome.FAILED,
+            retry = if (unknown) Retry.UNSAFE else Retry.SAFE,
             durationMs = duration, httpStatus = httpStatus))
         fresh = false
         accessToken = null
@@ -449,6 +458,62 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showProductIdPreparation() {
+        if (busy || !foreground) return
+        if (hasPendingMigration()) {
+            AlertDialog.Builder(this).setTitle(R.string.ids_unknown)
+                .setMessage(R.string.ids_unknown_detail)
+                .setPositiveButton(R.string.reload_list) { _,_ -> authorize(false) }
+                .setNegativeButton(android.R.string.cancel,null).show()
+            return
+        }
+        if (!fresh || accessToken == null) {
+            AlertDialog.Builder(this).setMessage(R.string.connection_checking)
+                .setPositiveButton(R.string.reload_list) { _,_ -> authorize(false) }.show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle(R.string.prepare_product_ids)
+            .setMessage(R.string.ids_confirm)
+            .setPositiveButton(R.string.request_save) { _,_ -> prepareProductIds() }
+            .setNegativeButton(android.R.string.cancel,null).show()
+    }
+
+    private fun prepareProductIds() {
+        val token = accessToken ?: return
+        val id = activeId ?: return
+        if (busy || !fresh || !foreground || savedId() != id || hasPendingMigration() || hasPendingRequest()) return
+        busy = true
+        fresh = false
+        connect.isEnabled = false
+        filtersButton.isEnabled = false
+        requestControls()
+        retry.visibility = View.GONE
+        snapshot?.let { submitCatalog(it,false) }
+        status.setText(R.string.ids_preparing)
+        val correlation = UUID.randomUUID()
+        val started = SystemClock.elapsedRealtime()
+        worker.execute {
+            val outcome = runCatching { SheetConnection.prepareProductIds(token,id) {
+                prefs.edit().putBoolean("pending_id_migration",true).commit()
+            } }
+            val success = outcome.getOrDefault(false) && prefs.edit().remove("pending_id_migration").commit()
+            val code = if (success) EventCode.IDS_SAVED else if (hasPendingMigration())
+                EventCode.IDS_UNKNOWN else EventCode.IDS_NOT_SENT
+            Diagnostics.get(applicationContext).record(DiagnosticEvent(code,correlation=correlation,
+                durationMs=SystemClock.elapsedRealtime()-started,local=Outcome.PRESERVED,
+                remote=if(success) Outcome.COMMITTED else if(hasPendingMigration()) Outcome.UNKNOWN else Outcome.PRESERVED,
+                retry=if(hasPendingMigration()) Retry.UNSAFE else Retry.NA,
+                httpStatus=(outcome.exceptionOrNull() as? SheetAccessException)?.status))
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (success) {
+                    finishStatus(R.string.ids_saved)
+                    if (!busy && foreground) authorize(false)
+                } else finishFailure(code,if(hasPendingMigration()) R.string.ids_unknown else R.string.ids_not_sent,record=false)
+            }
+        }
+    }
+
     private fun showRequestDialog() {
         if (busy || !fresh || !requestReadable) return
         if (hasPendingRequest()) {
@@ -517,8 +582,10 @@ class MainActivity : Activity() {
         status.setText(R.string.request_saving)
         val started = SystemClock.elapsedRealtime()
         worker.execute {
-            val result = RequestUpdate.apply(request,
-                read = { SheetConnection.ensureRequests(token,id) },
+            val setup = runCatching { SheetConnection.ensureRequests(token,id) }
+            val result = if (setup.isFailure) RequestResult.NotSent(setup.exceptionOrNull() as? Exception)
+            else RequestUpdate.apply(request,
+                read = { SheetConnection.loadRequests(token,id) ?: throw InvalidSheetException() },
                 journal = { prefs.edit().putString("pending_request_id",request.id)
                     .putString("pending_request_date",request.date).putString("request_draft",request.item).commit() },
                 append = { SheetConnection.appendRequest(token,id,it) })

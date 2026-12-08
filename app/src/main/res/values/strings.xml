@@ -81,4 +81,11 @@
     <string name="delivery_configured">Delivery address fields are configured in Settings. Product delivery availability is not verified.</string>
     <string name="delivery_not_configured">Ask your caregiver to complete Delivery Address, Delivery City, Delivery State and Delivery Zip in Settings. Availability is not verified.</string>
     <string name="delivery_settings_unknown">Delivery settings could not be checked. Reload the list.</string>
+    <string name="prepare_product_ids">Prepare permanent product IDs</string>
+    <string name="ids_confirm">This adds permanent IDs in column H of the seven-column Catalog. Existing product details and quantities are preserved. Make sure nobody else is editing the spreadsheet.</string>
+    <string name="ids_preparing">Preparing product IDs…</string>
+    <string name="ids_saved">Product IDs confirmed. Reloading groceries…</string>
+    <string name="ids_not_sent">Product IDs not prepared. Ask your caregiver to check the Catalog headers and empty column H.</string>
+    <string name="ids_unknown">Product ID preparation not yet confirmed. Reload the catalog.</string>
+    <string name="ids_unknown_detail">Ask your caregiver to inspect the Catalog Product ID column. Do not repeat preparation while the previous result is unknown.</string>
 </resources>
