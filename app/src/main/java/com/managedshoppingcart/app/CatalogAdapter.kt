@@ -28,7 +28,7 @@ internal class CatalogAdapter(private val activity: Activity, private val images
         val item = getItem(position)
         val row = (convertView as? LinearLayout) ?: LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(activity.dp(12),activity.dp(12),activity.dp(12),activity.dp(16))
+            setPadding(activity.dp(6),activity.dp(8),activity.dp(6),activity.dp(10))
             addView(ImageView(activity).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -39,15 +39,20 @@ internal class CatalogAdapter(private val activity: Activity, private val images
             fun action(label: Int, color: Int) = Button(activity).apply {
                 text = activity.getString(label)
                 textSize = 24f
-                minHeight = activity.dp(64)
+                minHeight = activity.dp(120)
+                minWidth = 0
+                setPadding(activity.dp(4),activity.dp(8),activity.dp(4),activity.dp(8))
                 isAllCaps = false
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList(
                     arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),
                     intArrayOf(Color.DKGRAY,color))
             }
-            addView(action(R.string.add_quantity,Color.rgb(0,102,51)))
-            addView(action(R.string.remove_quantity,Color.rgb(160,25,25)))
+            addView(LinearLayout(activity).apply {
+                orientation=LinearLayout.HORIZONTAL
+                addView(action(R.string.add_quantity,Color.rgb(0,102,51)),LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=activity.dp(3) })
+                addView(action(R.string.remove_quantity,Color.rgb(160,25,25)),LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=activity.dp(3) })
+            })
         }
         images.bind(row.getChildAt(0) as ImageView,item.image,online)
         (row.getChildAt(1) as TextView).text = item.name
@@ -55,8 +60,9 @@ internal class CatalogAdapter(private val activity: Activity, private val images
         detail.text = listOf(item.category,item.delivery,item.frequency).filter { it.isNotBlank() }.joinToString(" • ")
         detail.visibility = if (detail.text.isEmpty()) View.GONE else View.VISIBLE
         (row.getChildAt(3) as TextView).text = activity.getString(R.string.catalog_quantity,item.quantity)
-        val add = row.getChildAt(4) as Button
-        val remove = row.getChildAt(5) as Button
+        val actions = row.getChildAt(4) as LinearLayout
+        val add = actions.getChildAt(0) as Button
+        val remove = actions.getChildAt(1) as Button
         add.isEnabled = editable && item.quantity < Int.MAX_VALUE
         remove.isEnabled = editable && item.quantity > 0
         add.contentDescription = activity.getString(R.string.add_product,item.name)

@@ -26,6 +26,15 @@ class CatalogViewTest {
         assertEquals(listOf("Bakery","Dairy","Produce"),CatalogFilter().availableCategories(rows))
         assertEquals(CatalogFilter(),CatalogFilter(category="missing",frequency="invalid").reconcile(rows))
     }
+    @Test fun liveQueryAndResetAreIndependent() {
+        val dairy=CatalogFilter(category="Dairy",sort=CatalogSort.NAME)
+        assertEquals(listOf(rows[2],rows[0]),dairy.copy(query="milk").apply(full).products)
+        assertEquals(emptyList<ProductRow>(),dairy.copy(query="apple").apply(full).products)
+        assertEquals(listOf(rows[2],rows[0]),dairy.copy(query="").apply(full).products)
+        assertTrue(dairy.hasRestrictions())
+        assertFalse(dairy.copy(query="apple").clearRestrictions().hasRestrictions())
+        assertEquals(listOf(rows[1]),dairy.copy(query="apple").clearRestrictions().apply(full).products)
+    }
     @Test fun sortedItemWritesOriginalRow() {
         var changed = rows
         val shown = CatalogFilter(sort=CatalogSort.NAME).apply(full).products[0]

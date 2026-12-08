@@ -13,6 +13,8 @@ internal data class CatalogFilter(
     val requestedOnly: Boolean = false,
     val sort: CatalogSort = CatalogSort.SHEET
 ) {
+    fun hasRestrictions() = category != null || frequency != null || requestedOnly
+    fun clearRestrictions() = CatalogFilter(query=query)
     fun availableCategories(products: List<ProductRow>): List<String> =
         products.map { it.category }.distinct().sortedWith(compareBy<String> { it.isBlank() }.thenBy(String.CASE_INSENSITIVE_ORDER) { it })
     fun reconcile(products: List<ProductRow>): CatalogFilter = copy(
