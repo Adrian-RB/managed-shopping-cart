@@ -1,0 +1,9 @@
+name: Verify effective GitHub cache mode
+description: Fail closed on runner-provided cache permissions; never inspect credentials.
+inputs:
+  expected:
+    description: Required effective cache mode
+    required: true
+runs:
+  using: node24
+  main: index.js
