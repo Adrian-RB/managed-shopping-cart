@@ -41,7 +41,7 @@
     <string name="filter_diagnostics">Filter diagnostics</string>
     <string name="filter_severity">Severity</string>
     <string name="filter_component">Component</string>
-    <string name="filter_reset">Show All Groceries</string>
+    <string name="filter_reset">Clear Filters</string>
     <string name="filter_all">All</string>
     <string name="copy_selected">Copy selected reports</string>
     <string name="diagnostic_count">Matching reports: %1$d</string>
