@@ -86,6 +86,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      - name: Checkout exact trusted workflow guard
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: trusted-cache-guard
+          persist-credentials: false
+      - name: Verify trusted guard checkout
+        run: test "$(git -C trusted-cache-guard rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+      - name: Verify effective GitHub cache permission
+        uses: ./trusted-cache-guard/.github/actions/msc-cache-mode-check
+        with:
+          expected: write
+      - name: Remove disposable guard checkout before app checkout
+        run: rm -rf -- trusted-cache-guard
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: 9c195ffe7fa3f650e6d19200f6f671e0894e7224
@@ -106,13 +120,11 @@ jobs:
       - name: Prepare clean isolated Gradle home
         run: |
           set -euo pipefail
-          test "${ACTIONS_CACHE_MODE:-}" = write
           test ! -e "$RUNNER_TEMP/msc-gradle"
           mkdir -m 700 "$RUNNER_TEMP/msc-gradle"
       - name: Populate only reviewed unsigned tasks from accepted main
         run: |
           set -euo pipefail
-          test "${ACTIONS_CACHE_MODE:-}" = "write"
           test "$(git rev-parse HEAD)" = "9c195ffe7fa3f650e6d19200f6f671e0894e7224"
           test -z "$(git status --porcelain)"
           export GRADLE_USER_HOME="$RUNNER_TEMP/msc-gradle"
@@ -301,6 +313,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Checkout exact trusted workflow guard
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: trusted-cache-guard
+          persist-credentials: false
+      - name: Verify trusted guard checkout
+        run: test "$(git -C trusted-cache-guard rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+      - name: Verify effective GitHub cache permission
+        uses: ./trusted-cache-guard/.github/actions/msc-cache-mode-check
+        with:
+          expected: read
+      - name: Remove disposable guard checkout before app checkout
+        run: rm -rf -- trusted-cache-guard
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.authorize.outputs.source }}
@@ -332,14 +358,12 @@ jobs:
           MATCHED: ${{ steps.restored.outputs.cache-matched-key }}
         run: |
           set -euo pipefail
-          test "${ACTIONS_CACHE_MODE:-}" = read
           test "$HIT" = true
           test "$MATCHED" = "$KEY"
           test -d "$RUNNER_TEMP/msc-gradle/caches/modules-2/files-2.1"
       - name: Execute full exact V1 and unsigned dependency preparation offline
         run: |
           set -euo pipefail
-          test "${ACTIONS_CACHE_MODE:-}" = "read"
           test "$(git rev-parse HEAD)" = "${{ needs.authorize.outputs.source }}"
           test -z "$(git status --porcelain)"
           export GRADLE_USER_HOME="$RUNNER_TEMP/msc-gradle"
@@ -473,6 +497,20 @@ jobs:
     env:
       SOURCE_SHA: ${{ needs.authorize.outputs.source }}
     steps:
+      - name: Checkout exact trusted workflow guard
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: trusted-cache-guard
+          persist-credentials: false
+      - name: Verify trusted guard checkout
+        run: test "$(git -C trusted-cache-guard rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+      - name: Verify effective GitHub cache permission
+        uses: ./trusted-cache-guard/.github/actions/msc-cache-mode-check
+        with:
+          expected: read
+      - name: Remove disposable guard checkout before app checkout
+        run: rm -rf -- trusted-cache-guard
       - name: Checkout exact reviewed application
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -513,7 +551,6 @@ jobs:
           MATCHED: ${{ steps.restored.outputs.cache-matched-key }}
         run: |
           set -euo pipefail
-          test "${ACTIONS_CACHE_MODE:-}" = read
           test "$HIT" = true
           test "$MATCHED" = "$KEY"
           test -d "$RUNNER_TEMP/msc-gradle/caches/modules-2/files-2.1"
@@ -535,7 +572,6 @@ jobs:
           printf '%s' "$DEV_KEYSTORE_BASE64" | base64 --decode > "$DEV_KEYSTORE_PATH"
           unset DEV_KEYSTORE_BASE64
           export GRADLE_USER_HOME="$RUNNER_TEMP/msc-gradle"
-          test "${ACTIONS_CACHE_MODE:-}" = read
           args=(--offline --no-daemon --no-configuration-cache --no-build-cache --console=plain "-PsourceRevision=$SOURCE_SHA" :app:assembleDebug)
           gradle "${args[@]}" --dry-run | tee "$RUNNER_TEMP/build-plan.log"
           sed -nE 's/^(:[^ ]+) SKIPPED$/\1/p' "$RUNNER_TEMP/build-plan.log" > "$RUNNER_TEMP/build-tasks.txt"
