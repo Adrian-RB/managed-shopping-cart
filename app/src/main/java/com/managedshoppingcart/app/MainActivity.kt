@@ -12,6 +12,14 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.Spinner
+import android.widget.ImageButton
+import android.app.Dialog
+import android.graphics.Color
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.inputmethod.InputMethodManager
+import android.content.Context
 import java.text.DateFormat
 import java.util.Date
 import android.widget.LinearLayout
@@ -28,7 +36,7 @@ class MainActivity : Activity() {
     private val worker get() = sheetWorker
     private val prefs by lazy { getSharedPreferences("sheet_connection", MODE_PRIVATE) }
     private lateinit var status: TextView
-    private lateinit var connect: Button
+    private lateinit var connect: ImageButton
     private var busy = false
     private var awaitingPicker = false
     private var foreground = false
@@ -45,8 +53,18 @@ class MainActivity : Activity() {
     private lateinit var summary: TextView
     private var filter = CatalogFilter()
     private var lastSync = 0L
-    private lateinit var addItem: Button
-    private lateinit var pendingItems: Button
+    private lateinit var search: EditText
+    private lateinit var clearSearch: Button
+    private lateinit var emptyResults: TextView
+    private var otherDialog: Dialog? = null
+    private var otherEntry: EditText? = null
+    private var otherAdd: Button? = null
+    private var otherClear: Button? = null
+    private var otherMessage: TextView? = null
+    private var otherList: LinearLayout? = null
+    private var submittingRequest: ItemRequest? = null
+    private var warning = false
+    private var statusMessage = R.string.connection_needed
     private var requests: List<ItemRequest> = emptyList()
     private var requestReadable = false
     private var deliveryConfigured: Boolean? = null
@@ -61,10 +79,36 @@ class MainActivity : Activity() {
     private fun clearRequest(): Boolean = prefs.edit().remove("pending_request_id")
         .remove("pending_request_date").remove("request_draft").commit()
     private fun requestControls() {
-        if (!::addItem.isInitialized) return
-        addItem.isEnabled = !busy && fresh && requestReadable
-        pendingItems.isEnabled = !busy && fresh && requestReadable
-        pendingItems.text = getString(R.string.pending_items, requests.count { it.status == "Pending" })
+        otherAdd?.isEnabled = !busy && fresh && requestReadable && !hasPendingRequest() &&
+            Requests.text(otherEntry?.text?.toString().orEmpty()) != null
+        otherEntry?.isEnabled = !busy && !hasPendingRequest()
+        otherClear?.isEnabled = !busy && !hasPendingRequest() && otherEntry?.text?.isNotEmpty() == true
+        renderOtherItems()
+    }
+    private fun button(label: Int, height: Int = 52) = Button(this).apply {
+        text=getString(label); textSize=20f; minHeight=dp(height); isAllCaps=false
+    }
+    private fun EditText.watch(change: (String) -> Unit) {
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { change(s?.toString().orEmpty()) }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+    }
+    private fun hideKeyboard(view: View) {
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(view.windowToken,0)
+    }
+    private fun setStatus(message: Int) {
+        statusMessage=message
+        when(message) {
+            R.string.connection_checking,R.string.saving_quantity,R.string.request_saving,R.string.ids_preparing -> Unit
+            R.string.catalog_ready,R.string.quantity_saved,R.string.request_saved,R.string.ids_saved -> warning=false
+            else -> warning=true
+        }
+        status.setText(message)
+        status.visibility=if(warning) View.VISIBLE else View.GONE
+        if(!warning) retry.visibility=View.GONE
+        renderOtherItems()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,89 +117,59 @@ class MainActivity : Activity() {
         if (savedInstanceState == null) Diagnostics.get(this).record(DiagnosticEvent(EventCode.APP_STARTED))
         awaitingPicker = savedInstanceState?.getBoolean("awaiting_picker") == true
         busy = awaitingPicker
-        filter = readFilter()
+        filter = readFilter().copy(query = savedInstanceState?.getString("search_query").orEmpty())
         lastSync = prefs.getLong("last_sync_ms", 0L)
         val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(8),dp(4),dp(8),dp(4))
+            isFocusableInTouchMode=true
         }
-        layout.addView(TextView(this).apply {
-            text = getString(R.string.app_name)
-            textSize = 32f
-        })
-        status = TextView(this).apply {
-            text = getString(if (busy || savedId() != null) R.string.connection_checking else R.string.connection_needed)
-            textSize = 22f
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        header.addView(TextView(this).apply { text=getString(R.string.app_name); textSize=26f },
+            LinearLayout.LayoutParams(0,-2,1f))
+        connect=ImageButton(this).apply {
+            setImageResource(R.drawable.ic_settings)
+            contentDescription=getString(R.string.settings_title)
+            setPadding(dp(14),dp(14),dp(14),dp(14))
+            scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+            isEnabled=!busy
+            setOnClickListener { showSettings() }
         }
+        header.addView(connect,LinearLayout.LayoutParams(dp(52),dp(52)))
+        layout.addView(header)
+        val searchRow=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        search=EditText(this).apply {
+            hint=getString(R.string.search_products); contentDescription=hint
+            textSize=24f; minHeight=dp(60); setSingleLine(true)
+            inputType=android.text.InputType.TYPE_CLASS_TEXT
+            imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            filters=arrayOf(android.text.InputFilter.LengthFilter(200))
+            setText(filter.query)
+        }
+        clearSearch=button(R.string.clear_search,60).apply {
+            isEnabled=filter.query.isNotEmpty()
+            setOnClickListener { search.setText("") }
+        }
+        searchRow.addView(search,LinearLayout.LayoutParams(0,-2,1f))
+        searchRow.addView(clearSearch)
+        layout.addView(searchRow)
+        val nav=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        filtersButton=button(R.string.filter_groceries).apply { isEnabled=false; setOnClickListener { showFilters() } }
+        nav.addView(filtersButton,LinearLayout.LayoutParams(0,-2,1f))
+        nav.addView(button(R.string.other_items).apply { setOnClickListener { showOtherItems() } },LinearLayout.LayoutParams(0,-2,1f))
+        layout.addView(nav)
+        summary=TextView(this).apply { textSize=16f; setSingleLine(true); ellipsize=android.text.TextUtils.TruncateAt.END }
+        layout.addView(summary)
+        status=TextView(this).apply { textSize=20f; accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
         layout.addView(status)
-        connect = Button(this).apply {
-            text = getString(if (savedId() == null) R.string.connect_sheet else R.string.caregiver)
-            minHeight = dp(56)
-            isEnabled = !busy
-            setOnClickListener {
-                AlertDialog.Builder(this@MainActivity).setTitle(R.string.caregiver)
-                    .setItems(arrayOf(getString(R.string.change_sheet),getString(R.string.diagnostics),getString(R.string.reload_list),getString(R.string.delivery_settings),getString(R.string.prepare_product_ids))) { _, choice ->
-                        when (choice) {
-                            0 -> authorize(true)
-                            1 -> startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java))
-                            2 -> if (savedId() != null) authorize(false)
-                            3 -> AlertDialog.Builder(this@MainActivity).setTitle(R.string.delivery_settings)
-                                .setMessage(when(deliveryConfigured) {
-                                    true -> R.string.delivery_configured
-                                    false -> R.string.delivery_not_configured
-                                    null -> R.string.delivery_settings_unknown
-                                }).setPositiveButton(android.R.string.ok,null).show()
-                            4 -> showProductIdPreparation()
-                        }
-                    }.setNegativeButton(android.R.string.cancel,null).show()
-            }
-        }
-        layout.addView(connect)
-        retry = Button(this).apply {
-            text = getString(R.string.reload_list)
-            textSize = 20f
-            minHeight = dp(56)
-            visibility = View.GONE
-            setOnClickListener { authorize(false) }
+        retry=button(R.string.reload_list).apply {
+            visibility=View.GONE; setOnClickListener { if(savedId()==null) showSettings() else authorize(false) }
         }
         layout.addView(retry)
-        filtersButton = Button(this).apply {
-            text = getString(R.string.filter_groceries)
-            textSize = 20f
-            minHeight = dp(48)
-            isAllCaps = false
-            isEnabled = false
-            setOnClickListener { showFilters() }
+        emptyResults=TextView(this).apply {
+            textSize=22f; gravity=Gravity.CENTER; setPadding(dp(8),dp(12),dp(8),dp(12)); visibility=View.GONE
         }
-        val requestBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        addItem = Button(this).apply {
-            text = getString(R.string.add_item)
-            textSize = 18f
-            minHeight = dp(56)
-            isAllCaps = false
-            isEnabled = false
-            setOnClickListener { showRequestDialog() }
-        }
-        pendingItems = Button(this).apply {
-            text = getString(R.string.pending_items,0)
-            textSize = 18f
-            minHeight = dp(56)
-            isAllCaps = false
-            isEnabled = false
-            setOnClickListener { showPendingRequests() }
-        }
-        requestBar.addView(addItem,LinearLayout.LayoutParams(0,-2,1f))
-        requestBar.addView(pendingItems,LinearLayout.LayoutParams(0,-2,1f))
-        layout.addView(requestBar)
-        layout.addView(filtersButton)
-        summary = TextView(this).apply {
-            textSize = 16f
-            minLines = 2
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        layout.addView(summary)
+        layout.addView(emptyResults)
         images = CatalogImages(this)
         adapter = CatalogAdapter(this, images, ::changeQuantity)
         list = ListView(this).apply {
@@ -164,9 +178,23 @@ class MainActivity : Activity() {
             descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
         layout.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        search.watch { query ->
+            filter=filter.copy(query=query)
+            clearSearch.isEnabled=query.isNotEmpty()
+            snapshot?.let { submitCatalog(it,fresh,fresh && !busy) }
+            list.setSelection(0)
+        }
+        search.setOnEditorActionListener { _, action, _ ->
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                hideKeyboard(search); search.clearFocus(); true
+            } else false
+        }
         updateSummary()
         setContentView(layout)
         applySystemInsets(layout)
+        layout.requestFocus()
+        setStatus(if(savedId()==null) R.string.connection_needed else R.string.connection_checking)
+        if(savedInstanceState?.getBoolean("other_open")==true) showOtherItems()
     }
 
     override fun onResume() {
@@ -187,10 +215,13 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("awaiting_picker", awaitingPicker)
+        outState.putString("search_query",filter.query)
+        outState.putBoolean("other_open",otherDialog?.isShowing==true)
         super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
+        otherDialog?.dismiss()
         images.close()
         super.onDestroy()
     }
@@ -200,7 +231,7 @@ class MainActivity : Activity() {
     private fun authorize(pick: Boolean) {
         if (busy || !foreground) return
         if (pick && (prefs.getBoolean("pending_write",false) || hasPendingRequest() || hasPendingMigration())) {
-            status.setText(if (hasPendingRequest()) R.string.request_unknown else if (hasPendingMigration()) R.string.ids_unknown else R.string.update_unknown)
+            setStatus(if (hasPendingRequest()) R.string.request_unknown else if (hasPendingMigration()) R.string.ids_unknown else R.string.update_unknown)
             retry.visibility = View.VISIBLE
             return
         }
@@ -211,7 +242,7 @@ class MainActivity : Activity() {
         filtersButton.isEnabled = false
         requestControls()
         retry.visibility = View.GONE
-        status.setText(R.string.connection_checking)
+        setStatus(R.string.connection_checking)
         snapshot?.let { submitCatalog(it, false) }
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope(SheetContract.SCOPE)))
@@ -317,8 +348,10 @@ class MainActivity : Activity() {
                         val pending = pendingRequest()
                         if (pending != null && requestReadable &&
                             requests.singleOrNull { it.id == pending.id }?.sameSubmission(pending) == true) {
-                            if (clearRequest()) Diagnostics.get(this).record(DiagnosticEvent(
-                                EventCode.REQUEST_SAVED, correlation=UUID.fromString(pending.id),remote=Outcome.COMMITTED))
+                            if(clearRequest()) {
+                                otherEntry?.setText("")
+                                Diagnostics.get(this).record(DiagnosticEvent(EventCode.REQUEST_SAVED,correlation=UUID.fromString(pending.id),remote=Outcome.COMMITTED))
+                            }
                         }
                         filter = filter.reconcile(loaded.products)
                         saveFilter()
@@ -366,7 +399,9 @@ class MainActivity : Activity() {
         snapshot?.let { submitCatalog(it, false) }
         finishStatus(message)
         retry.visibility = if (savedId() != null) View.VISIBLE else View.GONE
-        if (snapshot != null) status.text = getString(R.string.catalog_stale, getString(message))
+        if (snapshot != null) {
+            status.text = getString(R.string.catalog_stale,getString(message)); status.visibility=View.VISIBLE
+        }
     }
 
     private fun changeQuantity(shown: ProductRow, delta: Int) {
@@ -384,7 +419,7 @@ class MainActivity : Activity() {
         requestControls()
         retry.visibility = View.GONE
         submitCatalog(current,true,false)
-        status.setText(R.string.saving_quantity)
+        setStatus(R.string.saving_quantity)
         val correlation = UUID.randomUUID()
         val started = SystemClock.elapsedRealtime()
         worker.execute {
@@ -445,8 +480,8 @@ class MainActivity : Activity() {
 
     private fun finishStatus(message: Int) {
         busy = false
-        status.setText(message)
-        connect.setText(if (savedId() == null) R.string.connect_sheet else R.string.caregiver)
+        setStatus(message)
+        if(message in listOf(R.string.request_unknown,R.string.ids_unknown,R.string.update_unknown)) retry.visibility=if(savedId()!=null) View.VISIBLE else View.GONE
         connect.isEnabled = true
         filtersButton.isEnabled = snapshot != null
         requestControls()
@@ -489,7 +524,7 @@ class MainActivity : Activity() {
         requestControls()
         retry.visibility = View.GONE
         snapshot?.let { submitCatalog(it,false) }
-        status.setText(R.string.ids_preparing)
+        setStatus(R.string.ids_preparing)
         val correlation = UUID.randomUUID()
         val started = SystemClock.elapsedRealtime()
         worker.execute {
@@ -514,58 +549,133 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showRequestDialog() {
-        if (busy || !fresh || !requestReadable) return
-        if (hasPendingRequest()) {
-            AlertDialog.Builder(this).setTitle(R.string.request_unknown)
-                .setMessage(getString(R.string.request_pending_detail, prefs.getString("request_draft","").orEmpty()))
-                .setPositiveButton(R.string.reload_list) { _,_ -> authorize(false) }
-                .setNegativeButton(android.R.string.cancel,null).show()
-            return
+    private fun showSettings() {
+        if(busy) return
+        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(8),dp(12),dp(8)) }
+        panel.addView(TextView(this).apply { text=getString(R.string.caregiver); textSize=24f })
+        panel.addView(TextView(this).apply { text=status.text; textSize=18f })
+        val sync=if(lastSync>0) DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(lastSync))
+            else getString(R.string.sync_never)
+        panel.addView(TextView(this).apply { text=getString(R.string.sync_detail,sync); textSize=18f })
+        val dialog=AlertDialog.Builder(this).setTitle(R.string.settings_title)
+            .setView(ScrollView(this).apply { addView(panel) }).setPositiveButton(R.string.back_to_groceries,null).create()
+        fun option(label: Int,action: () -> Unit) {
+            panel.addView(button(label,56).apply { setOnClickListener { dialog.dismiss(); action() } })
         }
-        val entry = EditText(this).apply {
-            hint = getString(R.string.request_hint)
-            textSize = 22f
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            filters = arrayOf(android.text.InputFilter.LengthFilter(Requests.MAX_TEXT))
-            setText(prefs.getString("request_draft",""))
+        option(if(savedId()==null) R.string.connect_sheet else R.string.change_sheet) { authorize(true) }
+        option(R.string.reload_list) { authorize(savedId()==null) }
+        option(R.string.diagnostics) { startActivity(Intent(this,DiagnosticsActivity::class.java)) }
+        option(R.string.delivery_settings) {
+            AlertDialog.Builder(this).setTitle(R.string.delivery_settings).setMessage(when(deliveryConfigured) {
+                true -> R.string.delivery_configured
+                false -> R.string.delivery_not_configured
+                null -> R.string.delivery_settings_unknown
+            }).setPositiveButton(android.R.string.ok,null).show()
         }
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20),dp(12),dp(20),dp(12))
-            addView(entry)
-        }
-        val dialog = AlertDialog.Builder(this).setTitle(R.string.request_title).setView(panel)
-            .setPositiveButton(R.string.request_save,null)
-            .setNegativeButton(android.R.string.cancel) { _,_ -> prefs.edit().remove("request_draft").apply() }
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val request = Requests.new(entry.text.toString())
-                if (request == null) {
-                    entry.error = getString(R.string.request_required)
-                } else if (!busy && fresh && !hasPendingRequest()) {
-                    if (!prefs.edit().putString("request_draft",request.item).commit()) {
-                        entry.error = getString(R.string.connection_storage)
-                    } else {
-                        dialog.dismiss()
-                        saveRequest(request)
-                    }
-                }
-            }
-            entry.requestFocus()
-            dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-        }
+        option(R.string.prepare_product_ids) { showProductIdPreparation() }
         dialog.show()
     }
 
-    private fun showPendingRequests() {
-        if (busy || !fresh || !requestReadable) return
-        val items = requests.filter { it.status == "Pending" }.map { it.item }
-        val builder = AlertDialog.Builder(this).setTitle(R.string.pending_title)
-        if (items.isEmpty()) builder.setMessage(R.string.no_pending_items)
-        else builder.setItems(items.toTypedArray()) { _,_ -> }
-        builder.setPositiveButton(android.R.string.ok,null).show()
+    private fun showOtherItems() {
+        if(otherDialog?.isShowing==true) return
+        hideKeyboard(search)
+        val dialog=Dialog(this,android.R.style.Theme_Material_Light_NoActionBar)
+        val panel=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(8),dp(12),dp(8)); isFocusableInTouchMode=true
+        }
+        panel.addView(TextView(this).apply { text=getString(R.string.other_items); textSize=28f })
+        panel.addView(button(R.string.back_to_groceries,56).apply { setOnClickListener { dialog.dismiss() } })
+        val entry=EditText(this).apply {
+            hint=getString(R.string.request_hint); contentDescription=hint; textSize=24f; minHeight=dp(64)
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine(true); filters=arrayOf(android.text.InputFilter.LengthFilter(Requests.MAX_TEXT))
+            setText(prefs.getString("request_draft",""))
+        }
+        otherEntry=entry
+        panel.addView(entry)
+        val actions=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        val add=button(R.string.add_item,64).apply {
+            setTextColor(Color.WHITE)
+            backgroundTintList=android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(Color.DKGRAY,Color.rgb(0,102,51)))
+            setOnClickListener { submitOtherItem() }
+        }
+        otherAdd=add
+        val clear=button(R.string.clear_text,64).apply {
+            setOnClickListener {
+                if(!busy && !hasPendingRequest()) { prefs.edit().remove("request_draft").apply(); entry.setText("") }
+            }
+        }
+        otherClear=clear
+        actions.addView(add,LinearLayout.LayoutParams(0,-2,2f))
+        actions.addView(clear,LinearLayout.LayoutParams(0,-2,1f))
+        panel.addView(actions)
+        val message=TextView(this).apply { textSize=18f; minLines=2; accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        otherMessage=message
+        panel.addView(message)
+        panel.addView(TextView(this).apply { text=getString(R.string.pending_title); textSize=22f })
+        val rows=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        otherList=rows
+        panel.addView(ScrollView(this).apply { addView(rows) },LinearLayout.LayoutParams(-1,0,1f))
+        entry.watch {
+            if(!busy && !hasPendingRequest()) { prefs.edit().putString("request_draft",it).apply(); requestControls() }
+        }
+        otherDialog=dialog
+        dialog.setOnDismissListener {
+            hideKeyboard(entry)
+            otherDialog=null; otherEntry=null; otherAdd=null; otherClear=null; otherMessage=null; otherList=null
+        }
+        dialog.setContentView(panel)
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        dialog.show()
+        dialog.window?.setLayout(-1,-1)
+        panel.requestFocus()
+        requestControls()
+    }
+
+    private fun renderOtherItems() {
+        val list=otherList ?: return
+        val rows=OtherItemsState.rows(requests,submittingRequest ?: pendingRequest(),submittingRequest!=null)
+        otherMessage?.text=getString(when {
+            submittingRequest!=null -> R.string.request_saving
+            hasPendingRequest() -> R.string.request_unknown
+            !requestReadable && busy -> R.string.connection_checking
+            !requestReadable -> R.string.other_unavailable
+            statusMessage==R.string.request_not_sent -> R.string.request_not_sent
+            !fresh && !busy -> R.string.other_reload
+            statusMessage==R.string.request_saved -> R.string.request_saved
+            else -> R.string.other_prompt
+        })
+        list.removeAllViews()
+        if(rows.isEmpty()) list.addView(TextView(this).apply {
+            text=getString(if(requestReadable) R.string.no_pending_items else R.string.other_list_unavailable)
+            textSize=20f; setPadding(dp(4),dp(12),dp(4),dp(12))
+        })
+        rows.forEach { row ->
+            list.addView(TextView(this).apply { text=row.item; textSize=24f; setPadding(dp(4),dp(12),dp(4),0) })
+            list.addView(TextView(this).apply {
+                text=getString(when(row.state) {
+                    OtherItemStatus.SAVING -> R.string.other_saving
+                    OtherItemStatus.UNKNOWN -> R.string.other_unknown
+                    OtherItemStatus.REQUESTED -> R.string.other_requested
+                }); textSize=18f; setPadding(dp(4),0,dp(4),dp(12))
+            })
+            list.addView(View(this).apply { setBackgroundColor(Color.GRAY) },LinearLayout.LayoutParams(-1,dp(1)))
+        }
+    }
+
+    private fun submitOtherItem() {
+        val entry=otherEntry ?: return
+        if(busy || !fresh || !requestReadable || !foreground || accessToken==null || savedId()!=activeId || hasPendingRequest()) return
+        val request=Requests.new(entry.text.toString())
+        if(request==null) { entry.error=getString(R.string.request_required); return }
+        if(!prefs.edit().putString("request_draft",request.item).commit()) {
+            entry.error=getString(R.string.connection_storage); return
+        }
+        hideKeyboard(entry)
+        submittingRequest=request
+        saveRequest(request)
     }
 
     private fun saveRequest(request: ItemRequest) {
@@ -579,7 +689,7 @@ class MainActivity : Activity() {
         requestControls()
         retry.visibility = View.GONE
         snapshot?.let { submitCatalog(it,false) }
-        status.setText(R.string.request_saving)
+        setStatus(R.string.request_saving)
         val started = SystemClock.elapsedRealtime()
         worker.execute {
             val setup = runCatching { SheetConnection.ensureRequests(token,id) }
@@ -607,8 +717,10 @@ class MainActivity : Activity() {
                 httpStatus=(error as? SheetAccessException)?.status))
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
+                submittingRequest=null
                 if (saved && result is RequestResult.Saved) {
                     requests = result.rows
+                    otherEntry?.setText("")
                     fresh = foreground && accessToken != null && !refreshRequested
                     snapshot?.let { submitCatalog(it,fresh) }
                     finishStatus(R.string.request_saved)
@@ -624,7 +736,7 @@ class MainActivity : Activity() {
     private fun readFilter() = CatalogFilter(
         category = prefs.getString("filter_category", null),
         frequency = prefs.getString("filter_frequency", null),
-        query = prefs.getString("filter_query", "").orEmpty().take(200),
+        query = "",
         requestedOnly = prefs.getBoolean("filter_requested", false),
         sort = runCatching { CatalogSort.valueOf(prefs.getString("filter_sort", "SHEET").orEmpty()) }
             .getOrDefault(CatalogSort.SHEET)
@@ -633,7 +745,7 @@ class MainActivity : Activity() {
     private fun saveFilter() {
         prefs.edit().putString("filter_category", filter.category)
             .putString("filter_frequency", filter.frequency)
-            .putString("filter_query", filter.query)
+            .remove("filter_query")
             .putBoolean("filter_requested", filter.requestedOnly)
             .putString("filter_sort", filter.sort.name).apply()
     }
@@ -644,17 +756,18 @@ class MainActivity : Activity() {
     }
 
     private fun updateSummary() {
-        val current = snapshot
-        val count = current?.let { getString(R.string.request_summary, it.totalRequested()) }
-            ?: getString(R.string.request_summary_unknown)
-        val time = if (lastSync > 0) DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-            .format(Date(lastSync)) else getString(R.string.sync_never)
-        summary.text = getString(R.string.shopping_summary, count, time)
-        filtersButton.text = getString(if (filter == CatalogFilter()) R.string.filter_groceries else R.string.filter_active)
+        val restricted=filter.hasRestrictions()
+        summary.text=getString(R.string.filters_active_notice)
+        summary.visibility=if(restricted) View.VISIBLE else View.GONE
+        filtersButton.setText(if(restricted) R.string.filter_active else R.string.filter_groceries)
+        val current=snapshot
+        val empty=current!=null && filter.apply(current).products.isEmpty()
+        emptyResults.setText(if(filter.query.isNotBlank() || restricted) R.string.no_matching_products else R.string.catalog_empty)
+        emptyResults.visibility=if(empty) View.VISIBLE else View.GONE
     }
 
     private fun submitCatalog(full: CatalogSnapshot, current: Boolean, allowChanges: Boolean = current) {
-        adapter.submit(filter.apply(full), current, allowChanges)
+        adapter.submit(filter.apply(full),current,allowChanges)
         updateSummary()
     }
 
@@ -665,13 +778,18 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(12))
         }
-        fun label(title: Int) = TextView(this).apply { text = getString(title); textSize = 18f }
+        fun label(title: Int) = TextView(this).apply { text = getString(title); textSize = 20f }
         fun options(title: Int, choices: List<String>, selection: Int): Spinner {
             val spinner = Spinner(this).apply {
                 id = View.generateViewId()
                 minimumHeight = dp(48)
                 contentDescription = getString(title)
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices)
+                adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices) {
+                    override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                        super.getView(position,convertView,parent).apply { if(this is TextView) { textSize=20f; minHeight=dp(52) } }
+                    override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                        super.getDropDownView(position,convertView,parent).apply { if(this is TextView) { textSize=20f; minHeight=dp(56) } }
+                }
                 setSelection(selection.coerceIn(0, choices.lastIndex))
             }
             panel.addView(label(title).apply { labelFor = spinner.id })
@@ -686,16 +804,6 @@ class MainActivity : Activity() {
         val frequency = options(R.string.frequency_label,
             listOf(getString(R.string.all_frequencies)) + frequencies.map { it.ifBlank { getString(R.string.unassigned) } },
             filter.frequency?.let { frequencies.indexOf(it) + 1 } ?: 0)
-        val query = EditText(this).apply {
-            id = View.generateViewId()
-            hint = getString(R.string.search_products)
-            setSingleLine(true)
-            textSize = 20f
-            filters = arrayOf(android.text.InputFilter.LengthFilter(200))
-            setText(filter.query)
-        }
-        panel.addView(label(R.string.search_products).apply { labelFor = query.id })
-        panel.addView(query)
         val requested = CheckBox(this).apply {
             text = getString(R.string.requested_only)
             textSize = 18f
@@ -712,16 +820,16 @@ class MainActivity : Activity() {
             list.setSelection(0)
         }
         val scroll = ScrollView(this).apply { addView(panel) }
-        AlertDialog.Builder(this).setTitle(R.string.filter_groceries).setView(scroll)
+        AlertDialog.Builder(this).setTitle(R.string.sort_filter_title).setView(scroll)
             .setPositiveButton(R.string.apply_filters) { _, _ ->
                 applySelection(CatalogFilter(
                     categories.getOrNull(category.selectedItemPosition - 1),
                     frequencies.getOrNull(frequency.selectedItemPosition - 1),
-                    query.text.toString().trim(), requested.isChecked,
+                    filter.query, requested.isChecked,
                     CatalogSort.entries[sort.selectedItemPosition.coerceIn(0, CatalogSort.entries.lastIndex)]
                 ))
             }
-            .setNeutralButton(R.string.filter_reset) { _, _ -> applySelection(CatalogFilter()) }
+            .setNeutralButton(R.string.filter_reset) { _, _ -> applySelection(filter.clearRestrictions()) }
             .setNegativeButton(android.R.string.cancel, null).show()
     }
 
